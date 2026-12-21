@@ -301,13 +301,12 @@ export function renderPuzzles(
   });
 }
 
-export type BackView = 'home' | 'play' | 'panel' | 'puzzles';
+export type BackView = 'home' | 'play' | 'panel' | 'board' | 'puzzles';
 
 /** Where Android Back / Escape goes. Puzzle play returns to the list first. */
 export function backDestination(view: BackView, puzzlePlay: boolean): 'puzzles' | 'home' | 'exit' {
   if (view === 'play' && puzzlePlay) return 'puzzles';
-  if (view === 'play' || view === 'panel' || view === 'puzzles') return 'home';
-  return 'exit';
+  return view === 'home' ? 'exit' : 'home';
 }
 
 export function renderHowTo(root: HTMLElement, h: ScreenHandlers, expert = false): void {
@@ -910,11 +909,19 @@ export function transitionScreen(root: HTMLElement, render: () => void): void {
   }, 160);
 }
 
+/** Messages stack, so several at once can all be read. A repeat replaces its earlier copy. */
 export function showToast(message: string): void {
+  let stack = document.querySelector<HTMLElement>('.toast-stack');
+  if (!stack) {
+    stack = document.createElement('div');
+    stack.className = 'toast-stack';
+    document.body.appendChild(stack);
+  }
+  Array.from(stack.children).find((old) => old.textContent === message)?.remove();
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;
-  document.body.appendChild(el);
+  stack.appendChild(el);
   requestAnimationFrame(() => el.classList.add('show'));
   setTimeout(() => {
     el.classList.remove('show');

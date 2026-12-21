@@ -1,7 +1,10 @@
 // @vitest-environment node
+import fs from 'node:fs';
 import http from 'node:http';
-import { describe, expect, it } from 'vitest';
-import { SUBMIT_TOKEN, createApp } from './index.mjs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { SUBMIT_TOKEN, clientIp, createApp } from './index.mjs';
 
 function scoreBody(overrides = {}) {
   return {
@@ -192,5 +195,144 @@ describe('leaderboard server', () => {
         'weekly-2024-W03',
       ]);
     });
+  });
+});
+
+describe('client address for rate limits', () => {
+  const from = (remoteAddress, xff) => ({ socket: { remoteAddress }, headers: xff ? { 'x-forwarded-for': xff } : {} });
+
+  it('reads the proxy header only from a proxy on this network', () => {
+    expect(clientIp(from('::ffff:192.168.1.20', 'spoofed, 203.0.113.5'), true)).toBe('203.0.113.5');
+    expect(clientIp(from('127.0.0.1', '203.0.113.5'), true)).toBe('203.0.113.5');
+    expect(clientIp(from('fe80::1%12', '203.0.113.5'), true)).toBe('203.0.113.5');
+  });
+
+  it('ignores the header on a request straight from the internet', () => {
+    expect(clientIp(from('198.51.100.7', '203.0.113.5'), true)).toBe('198.51.100.7');
+    expect(clientIp(from('::ffff:198.51.100.7', '203.0.113.5'), true)).toBe('198.51.100.7');
+    expect(clientIp(from('2001:db8::7', '203.0.113.5'), true)).toBe('2001:db8::7');
+    expect(clientIp(from(undefined, '203.0.113.5'), true)).toBe('unknown');
+  });
+
+  it('ignores the header everywhere when no proxy is trusted', () => {
+    expect(clientIp(from('192.168.1.20', '203.0.113.5'), false)).toBe('192.168.1.20');
+  });
+});
+
+describe('changing the leaderboard name', () => {
+  it('shows the new name without needing a better score', async () => {
+    await withApp({}, async ({ base }) => {
+      await postScore(base, scoreBody({ score: 500 }));
+      const renamed = await postScore(base, scoreBody({ name: 'Grace', score: 500 }));
+      expect(renamed.json).toMatchObject({ ok: true, improved: false, best: 500 });
+      const board = await (await fetch(`${base}/v1/board?mode=classic&expert=0&period=`)).json();
+      expect(board.rows).toEqual([{ rank: 1, name: 'Grace', score: 500, you: false }]);
+    });
+  });
+});
+
+describe('score file', () => {
+  let dir;
+  let dataFile;
+  let backupFile;
+  const row = (deviceId, score) => ({ deviceId, name: 'Ada', score, cleared: 1, version: '1', at: '2026-01-01T00:00:00.000Z' });
+  const onDisk = (file = dataFile) => JSON.parse(fs.readFileSync(file, 'utf8')).boards.classic?.map((r) => r.score);
+  const write = (file, scores) =>
+    fs.writeFileSync(file, JSON.stringify({ boards: { classic: scores.map((n) => row(`player-${n}`, n)) } }));
+
+  function load() {
+    const app = createApp({ token: 'test-token', persist: true, dataFile });
+    app.loadDb();
+    return app;
+  }
+
+  it('writes a failed save when the player retries', async () => {
+    const app = load();
+    await withApp({ persist: true, dataFile, db: app.getDb() }, async ({ base }) => {
+      const rename = vi.spyOn(fs, 'renameSync').mockImplementation(() => {
+        throw Object.assign(new Error('locked'), { code: 'EPERM' });
+      });
+      expect((await postScore(base, scoreBody({ score: 500 }))).status).toBe(500);
+      rename.mockRestore();
+      expect(fs.existsSync(dataFile)).toBe(false);
+      expect((await postScore(base, scoreBody({ score: 500 }))).status).toBe(200);
+      expect(onDisk()).toEqual([500]);
+    });
+  });
+
+  async function restartAndPost(score) {
+    const app = load();
+    await withApp({ persist: true, dataFile, db: app.getDb() }, async ({ base }) => {
+      expect((await postScore(base, scoreBody({ deviceId: `player-${score}`, score }))).status).toBe(200);
+    });
+  }
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'c9-board-'));
+    dataFile = path.join(dir, 'scores.json');
+    backupFile = path.join(dir, 'scores.backup.json');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('starts empty when there has never been a file', async () => {
+    await restartAndPost(100);
+    expect(onDisk()).toEqual([100]);
+  });
+
+  it('keeps the previous save as a backup', async () => {
+    write(dataFile, [300]);
+    await restartAndPost(200);
+    expect(onDisk()).toEqual([300, 200]);
+    expect(onDisk(backupFile)).toEqual([300]);
+  });
+
+  it.each([
+    ['cut short', (good) => good.slice(0, 40)],
+    ['empty', () => ''],
+    ['missing its boards', () => '{}'],
+    ['holding a list', () => '{"boards":[]}'],
+  ])('uses the backup when the file is %s, and keeps the damaged file', async (_what, damage) => {
+    write(dataFile, [300, 250]);
+    fs.copyFileSync(dataFile, backupFile);
+    const broken = damage(fs.readFileSync(dataFile, 'utf8'));
+    fs.writeFileSync(dataFile, broken);
+    await restartAndPost(200);
+    expect(onDisk()).toEqual([300, 250, 200]);
+    const aside = fs.readdirSync(dir).filter((name) => name.includes('.damaged-'));
+    expect(aside).toHaveLength(1);
+    expect(fs.readFileSync(path.join(dir, aside[0]), 'utf8')).toBe(broken);
+  });
+
+  it('refuses to start, and touches nothing, when the file is damaged and there is no good backup', () => {
+    fs.writeFileSync(dataFile, '{"boards":{"classic":[{"dev');
+    expect(load).toThrow(/damaged/);
+    fs.writeFileSync(backupFile, 'also broken');
+    expect(load).toThrow(/damaged/);
+    expect(fs.readFileSync(dataFile, 'utf8')).toBe('{"boards":{"classic":[{"dev');
+    expect(fs.readdirSync(dir).sort()).toEqual(['scores.backup.json', 'scores.json']);
+  });
+
+  it('does not fall back to older scores when the file is only unreadable for now', () => {
+    write(dataFile, [300, 250]);
+    write(backupFile, [300]);
+    const real = fs.readFileSync;
+    vi.spyOn(fs, 'readFileSync').mockImplementation((file, ...rest) => {
+      if (file === dataFile) throw Object.assign(new Error('busy'), { code: 'EBUSY' });
+      return real(file, ...rest);
+    });
+    expect(load).toThrow('busy');
+    vi.restoreAllMocks();
+    expect(onDisk()).toEqual([300, 250]);
+  });
+
+  it('uses the backup when a crash landed between the two renames', async () => {
+    write(backupFile, [300]);
+    await restartAndPost(200);
+    expect(onDisk()).toEqual([300, 200]);
   });
 });

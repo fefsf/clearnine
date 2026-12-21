@@ -351,7 +351,7 @@ async function beginMode(mode: GameMode): Promise<void> {
   }
 }
 
-type AppView = 'home' | 'play' | 'panel' | 'puzzles';
+type AppView = 'home' | 'play' | 'panel' | 'board' | 'puzzles';
 let appView: AppView = 'home';
 
 function showHome(): void {
@@ -480,11 +480,11 @@ let boardFetchId = 0;
 function showBoard(): void {
   teardownHomeLayout();
   profile = loadProfile();
-  appView = 'panel';
+  appView = 'board';
   const tab = boardTab;
   const fetchId = ++boardFetchId;
   const paint = (loading: boolean, error: string | null, rows: BoardRow[]) => {
-    if (appView !== 'panel' || fetchId !== boardFetchId) return;
+    if (appView !== 'board' || fetchId !== boardFetchId) return;
     renderBoard(app, profile, handlers, {
       tab,
       loading,
@@ -498,7 +498,9 @@ function showBoard(): void {
   };
   paint(true, null, []);
   // Post anything still owed first, so the list that loads already includes it.
-  void syncBoardBests()
+  // Only for a moment: a slow post must not keep the list from loading.
+  const wait = new Promise<void>((resolve) => setTimeout(resolve, 3000));
+  void Promise.race([syncBoardBests(), wait])
     .then(() => fetchBoard(tab, todayKey(), weekKey()))
     .then((rows) => paint(false, null, rows))
     .catch(() => paint(false, 'Can’t reach the leaderboard right now.', []));
@@ -517,20 +519,28 @@ function localBests(): LocalBest[] {
   ];
 }
 
-let boardSyncBusy = false;
+/** The post for the run that just ended. Never rejects. */
+let scorePost: Promise<void> = Promise.resolve();
+let boardSync: Promise<void> | null = null;
 
 /** Post bests the leaderboard has not confirmed (ended offline, or credited later). Quiet on failure. */
-async function syncBoardBests(): Promise<void> {
-  if (boardSyncBusy || !profile.leaderboardOn) return;
+function syncBoardBests(): Promise<void> {
+  boardSync ??= postOwedBests().finally(() => {
+    boardSync = null;
+  });
+  return boardSync;
+}
+
+async function postOwedBests(): Promise<void> {
+  // Until this is answered its score still looks owed, and would be posted twice.
+  await scorePost;
+  if (!profile.leaderboardOn) return;
   const name = profile.leaderboardName.trim();
   if (boardNameProblem(name)) return;
-  boardSyncBusy = true;
   try {
     await syncLocalBests(name, localBests());
   } catch {
     /* offline or refused: the next visit tries again */
-  } finally {
-    boardSyncBusy = false;
   }
 }
 
@@ -559,13 +569,16 @@ function startPlay(mode: GameMode, resume: boolean, expert = profile.expertMode)
       holdOption: profile.holdOption,
       dealDepth: profile.dealDepth,
     });
-    mountPlayUi(mode);
     if (resume) {
       game.loadOrNew();
     } else {
       game.newGame();
     }
+    // After loading: a resumed run keeps its own Hold setting, and that decides whether the slot is built.
+    mountPlayUi(mode);
     playReady = true;
+    // A run that was already past the best was celebrated before the player left it.
+    cheeredBestThisGame = game.score > bestTarget();
     sessionClears = game.clearsThisGame;
     displayedScore = game.score;
     paintBoard();
@@ -1345,7 +1358,8 @@ function showStuckHint(): void {
 function maybeCheerNewBest(): void {
   if (cheeredBestThisGame || game.practiceRun()) return;
   const target = bestTarget();
-  if (game.score <= target) return;
+  // With no earlier score (each day's first Daily, say) there is nothing to beat yet.
+  if (target <= 0 || game.score <= target) return;
   cheeredBestThisGame = true;
   flashCelebrate('New personal best!');
   sfx.cheer();
@@ -1392,22 +1406,28 @@ function onGameOver(): void {
     overUndoBtn.textContent = `Undo last move (${game.undosLeft} left)`;
   }
 
-  overTitle.textContent = 'Great game!';
+  // Compared with the stored best, which does not include this run until it is recorded.
+  const best = bestTarget();
+  const practice = game.practiceRun();
+  const beatBest = !practice && best > 0 && game.score > best;
+  overTitle.textContent = beatBest ? 'New personal best!' : 'Great game!';
   overSub.textContent = game.dailyOverText() || 'The board is too full for your remaining pieces.';
   finalScore.textContent = String(game.score);
-  bestNote.textContent = game.practiceRun()
-    ? 'Practice run - not counted'
-    : `${bestLabel.textContent}: ${bestTarget()}`;
+  if (practice) bestNote.textContent = 'Practice run - not counted';
+  else if (beatBest) bestNote.textContent = 'That’s a new personal best — amazing!';
+  else bestNote.textContent = `${bestLabel.textContent}: ${Math.max(best, game.score)}`;
   shareBtn.hidden = !game.expert;
   overlay.classList.add('show', 'overlay-pop');
-
-  // If no undo left, lock in stats now. Otherwise wait until they leave or play again.
-  if (!canUndoLast) {
-    finalizeGameOverIfNeeded();
+  if (beatBest) {
+    sfx.cheer();
+    hapticCheer();
   } else {
     sfx.gameOver();
-    if (game.mode === 'daily') showToast('Daily puzzle finished');
   }
+  if (game.mode === 'daily') showToast('Daily puzzle finished');
+
+  // If no undo left, lock in stats now. Otherwise wait until they leave or play again.
+  if (!canUndoLast) finalizeGameOverIfNeeded();
 }
 
 /** Close out the run on screen before it is replaced (New Game). No-op once it has ended. */
@@ -1419,11 +1439,12 @@ function creditRunInProgress(): void {
   if (!run.practice) void syncBoardBests();
 }
 
+/** Record the ended run. The game-over screen has already announced it. */
 function finalizeGameOverIfNeeded(): void {
   if (gameOverFinalized || !playReady || !game.gameOver) return;
   gameOverFinalized = true;
   const practice = game.practiceRun();
-  const result = recordGameFinished(profile, {
+  recordGameFinished(profile, {
     mode: game.mode,
     score: game.score,
     cleared: sessionClears,
@@ -1435,24 +1456,7 @@ function finalizeGameOverIfNeeded(): void {
   });
   saveProfile(profile);
   checkAndToastGoals();
-
-  const isBest =
-    result.newClassicBest ||
-    result.newDailyBest ||
-    result.newWeeklyBest ||
-    result.newBlitzBest;
-  if (practice) {
-    sfx.gameOver();
-  } else if (isBest) {
-    overTitle.textContent = 'New personal best!';
-    bestNote.textContent = 'That’s a new personal best — amazing!';
-    sfx.cheer();
-    hapticCheer();
-  } else {
-    sfx.gameOver();
-  }
-  if (game.mode === 'daily') showToast('Daily puzzle finished');
-  if (!practice) void maybeSubmitBoardScore();
+  if (!practice) scorePost = maybeSubmitBoardScore();
 }
 
 async function maybeSubmitBoardScore(): Promise<void> {

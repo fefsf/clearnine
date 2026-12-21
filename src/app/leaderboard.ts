@@ -87,17 +87,27 @@ export class BoardError extends Error {
   }
 }
 
+/** Cloudflare can hold a request open for minutes when the server behind it is down. */
+const REQUEST_TIMEOUT_MS = 10_000;
+
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(`${LEADERBOARD_URL}${path}`, {
-    ...init,
-    headers: {
-      Accept: 'application/json',
-      'X-C9-Token': LEADERBOARD_TOKEN,
-      ...(init?.headers ?? {}),
-    },
-  });
-  if (!res.ok) throw new BoardError(res.status);
-  return (await res.json()) as T;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${LEADERBOARD_URL}${path}`, {
+      ...init,
+      signal: abort.signal,
+      headers: {
+        Accept: 'application/json',
+        'X-C9-Token': LEADERBOARD_TOKEN,
+        ...(init?.headers ?? {}),
+      },
+    });
+    if (!res.ok) throw new BoardError(res.status);
+    return (await res.json()) as T;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 export async function fetchBoard(tab: BoardTab, today: string, week: string): Promise<BoardRow[]> {
@@ -145,7 +155,8 @@ export async function pingBoard(): Promise<boolean> {
   }
 }
 
-const STORAGE_POSTED = 'clearnine-board-posted';
+/** v2: up to 1.15.0 the server ignored a new name, so what the old list calls posted may not be. */
+const STORAGE_POSTED = 'clearnine-board-posted-v2';
 
 function readPosted(): Record<string, number> {
   try {
@@ -164,8 +175,8 @@ function readPosted(): Record<string, number> {
 
 function writePosted(map: Record<string, number>): void {
   try {
-    // Dated boards pile up; keep the newest few dozen keys.
-    const keys = Object.keys(map).sort();
+    // Dated boards pile up; keep the few dozen posted most recently (keys stay in the order they were added).
+    const keys = Object.keys(map);
     const trimmed: Record<string, number> = {};
     for (const key of keys.slice(-80)) trimmed[key] = map[key]!;
     localStorage.setItem(STORAGE_POSTED, JSON.stringify(trimmed));
@@ -181,6 +192,10 @@ export function markPosted(name: string, mode: GameMode, expert: boolean, period
   const map = readPosted();
   const slot = `${key}|${name}`;
   if ((map[slot] ?? 0) >= score) return;
+  // One row per device: posting under this name replaced any earlier name there.
+  for (const other of Object.keys(map)) {
+    if (other.startsWith(`${key}|`)) delete map[other];
+  }
   map[slot] = score;
   writePosted(map);
 }

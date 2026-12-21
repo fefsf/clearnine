@@ -18,13 +18,18 @@ function Test-Listening {
 
 if (Test-Listening) { exit 0 }
 
-# Cloudflare is the only public path; trust the proxy-appended client hop.
+# Cloudflare is the only public path; trust the client address its tunnel appends.
 $env:C9_TRUST_PROXY = '1'
 
 $logDir = Join-Path $root 'logs'
 if (-not (Test-Path $logDir)) {
   New-Item -ItemType Directory -Path $logDir | Out-Null
 }
-$out = Join-Path $logDir 'server.log'
-Start-Process -FilePath $node -ArgumentList 'index.mjs' -WorkingDirectory $root -WindowStyle Hidden -RedirectStandardOutput $out -RedirectStandardError (Join-Path $logDir 'server.err.log')
+# Append through cmd: Start-Process redirection empties the log, so a restart would erase why the last run stopped.
+$log = Join-Path $logDir 'server.log'
+if ((Test-Path $log) -and (Get-Item $log).Length -gt 1MB) {
+  # A log open in another program must not keep the server down.
+  Move-Item -Force $log (Join-Path $logDir 'server.old.log') -ErrorAction SilentlyContinue
+}
+Start-Process -FilePath $env:ComSpec -ArgumentList "/d /s /c `"`"$node`" index.mjs >> `"$log`" 2>&1`"" -WorkingDirectory $root -WindowStyle Hidden
 exit 0

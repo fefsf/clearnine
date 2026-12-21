@@ -1838,11 +1838,30 @@ body {
   width: 100%;
 }
 
-.toast {
+/* Touches pass through, so a message never blocks the piece or button under it. */
+.toast-stack {
   position: fixed;
-  left: 50%;
-  bottom: calc(28px + var(--safe-bot));
-  transform: translateX(-50%) translateY(12px);
+  inset: auto 0 calc(28px + var(--safe-bot));
+  z-index: 200;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+
+/* While playing, the tray and Hold are at the bottom. Keep messages off them. */
+body:has(#app.play-layout) .toast-stack {
+  inset: calc(6px + var(--safe-top)) 0 auto;
+}
+
+body:has(#app.play-layout) .toast {
+  padding: 8px 16px;
+  font-size: 1.05rem;
+}
+
+.toast {
+  transform: translateY(12px);
   background: var(--panel);
   border: 3px solid var(--accent);
   color: var(--text);
@@ -1850,7 +1869,6 @@ body {
   font-size: 1.15rem;
   padding: 14px 20px;
   border-radius: 16px;
-  z-index: 200;
   opacity: 0;
   transition: opacity 0.25s, transform 0.25s;
   max-width: min(92vw, 360px);
@@ -1861,7 +1879,7 @@ body {
 
 .toast.show {
   opacity: 1;
-  transform: translateX(-50%) translateY(0);
+  transform: none;
 }
 
 /* —— Retail polish: splash, transitions, settings —— */

@@ -3,10 +3,12 @@
  * Bind: 0.0.0.0:45589  (Cloudflare → https://c9.heezynet.com)
  *
  * X-C9-Token is a public speed bump (the app ships the same value). It is not
- * a secret. X-Forwarded-For is used only when C9_TRUST_PROXY=1 — see README.
+ * a secret. X-Forwarded-For is used only when C9_TRUST_PROXY=1 and the request
+ * came from this network — see README.
  */
 import http from 'node:http';
 import fs from 'node:fs';
+import net from 'node:net';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -94,12 +96,31 @@ function trustProxyFromEnv() {
   return /^(1|true|yes)$/i.test(String(process.env.C9_TRUST_PROXY || '').trim());
 }
 
+/** This PC and private network addresses. The Cloudflare tunnel connects from here. */
+const LOCAL_PEERS = new net.BlockList();
+LOCAL_PEERS.addSubnet('127.0.0.0', 8, 'ipv4');
+LOCAL_PEERS.addSubnet('10.0.0.0', 8, 'ipv4');
+LOCAL_PEERS.addSubnet('172.16.0.0', 12, 'ipv4');
+LOCAL_PEERS.addSubnet('192.168.0.0', 16, 'ipv4');
+LOCAL_PEERS.addAddress('::1', 'ipv6');
+LOCAL_PEERS.addSubnet('fc00::', 7, 'ipv6');
+LOCAL_PEERS.addSubnet('fe80::', 10, 'ipv6');
+
+function isLocalPeer(addr) {
+  const family = net.isIP(addr);
+  return family !== 0 && LOCAL_PEERS.check(addr, family === 6 ? 'ipv6' : 'ipv4');
+}
+
 /**
- * Right-most X-Forwarded-For hop, and only when the direct peer is a trusted
- * proxy (Cloudflare appends the client it saw). Otherwise the socket address.
+ * Right-most X-Forwarded-For hop, and only when the direct peer is on this
+ * network (Cloudflare appends the client it saw). Otherwise the socket address,
+ * so a request straight from the internet cannot choose its own rate limit.
  */
-function clientIp(req, trustProxy) {
-  if (trustProxy) {
+export function clientIp(req, trustProxy) {
+  const peer = String(req.socket?.remoteAddress || '')
+    .replace(/^::ffff:/, '')
+    .replace(/%.*$/, '');
+  if (trustProxy && isLocalPeer(peer)) {
     const header = req.headers['x-forwarded-for'];
     const raw = Array.isArray(header) ? header.join(',') : String(header || '');
     const parts = raw
@@ -109,8 +130,7 @@ function clientIp(req, trustProxy) {
     const hop = parts[parts.length - 1];
     if (hop) return hop.slice(0, 80);
   }
-  const addr = req.socket?.remoteAddress || '';
-  return String(addr).replace(/^::ffff:/, '').slice(0, 80) || 'unknown';
+  return peer.slice(0, 80) || 'unknown';
 }
 
 function tooMany(map, key, limit, now = Date.now()) {
@@ -206,6 +226,29 @@ function cleanName(raw) {
   return name;
 }
 
+/** Boards from a score file, or null when the file does not exist. Throws if it is damaged. */
+function readBoards(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, 'utf8');
+  } catch (err) {
+    if (err.code === 'ENOENT') return null;
+    throw err;
+  }
+  let boards;
+  try {
+    boards = JSON.parse(raw)?.boards;
+  } catch {
+    /* reported below */
+  }
+  if (!boards || typeof boards !== 'object' || Array.isArray(boards)) {
+    const err = new Error(`${file} is damaged`);
+    err.code = 'DAMAGED';
+    throw err;
+  }
+  return boards;
+}
+
 function cleanDeviceId(raw) {
   const id = String(raw ?? '').trim();
   if (id.length < 8 || id.length > 64) return null;
@@ -230,6 +273,8 @@ function cleanDeviceId(raw) {
  */
 export function createApp(options = {}) {
   const dataFile = options.dataFile ?? DATA_FILE;
+  /** The file from the save before last. Read only when the main file is damaged or missing. */
+  const backupFile = dataFile.replace(/(\.json)?$/, '.backup.json');
   const token = options.token ?? TOKEN;
   const trustProxy = options.trustProxy ?? trustProxyFromEnv();
   const persist = options.persist !== false;
@@ -249,12 +294,19 @@ export function createApp(options = {}) {
   /** @type {Map<string, number[]>} */
   const recentAll = new Map();
 
+  /** A save failed, so memory holds something the file does not. */
+  let unsaved = false;
+
   function saveDb() {
     if (!persist) return;
+    unsaved = true;
     fs.mkdirSync(path.dirname(dataFile), { recursive: true });
     const tmp = `${dataFile}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+    // Flushed to disk before it replaces anything, so a power cut cannot leave an empty file.
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2), { flush: true });
+    if (fs.existsSync(dataFile)) fs.renameSync(dataFile, backupFile);
     fs.renameSync(tmp, dataFile);
+    unsaved = false;
   }
 
   function dropOldest(groups) {
@@ -298,18 +350,25 @@ export function createApp(options = {}) {
     return changed;
   }
 
+  /**
+   * Starts empty only when there is no score file at all. A damaged file is set
+   * aside and the backup used. With no usable backup this throws: starting empty
+   * would let the next post overwrite scores that might still be recovered.
+   */
   function loadDb() {
+    let boards;
     try {
-      const raw = fs.readFileSync(dataFile, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === 'object' && parsed.boards && typeof parsed.boards === 'object') {
-        db.boards = parsed.boards;
-      } else {
-        db.boards = {};
-      }
-    } catch {
-      db.boards = {};
+      boards = readBoards(dataFile);
+    } catch (err) {
+      // Anything but damage (a locked file, say) may pass. Do not fall back to older scores for it.
+      if (err.code !== 'DAMAGED') throw err;
+      boards = readBoards(backupFile);
+      if (!boards) throw err;
+      const aside = dataFile.replace(/(\.json)?$/, `.damaged-${Date.now()}.json`);
+      fs.renameSync(dataFile, aside);
+      console.error(`${err.message}. Moved it to ${aside} and loaded ${backupFile}`);
     }
+    db.boards = boards ?? readBoards(backupFile) ?? {};
     if (pruneOldBoards()) saveDb();
   }
 
@@ -411,7 +470,9 @@ export function createApp(options = {}) {
     const stamp = new Date().toISOString();
     const existing = list.find((r) => r.deviceId === deviceId);
     if (existing && score <= existing.score) {
-      if (pruneOldBoards()) saveDb();
+      const renamed = existing.name !== name;
+      existing.name = name;
+      if (pruneOldBoards() || renamed || unsaved) saveDb();
       json(res, 200, { ok: true, improved: false, best: existing.score, key });
       return;
     }
@@ -500,7 +561,12 @@ function isDirectRun() {
 
 if (isDirectRun()) {
   const app = createApp();
-  app.loadDb();
+  try {
+    app.loadDb();
+  } catch (err) {
+    console.error(`${new Date().toISOString()} Not starting: ${err.message}. The score files were left alone. See server/README.md.`);
+    process.exit(1);
+  }
   const server = http.createServer((req, res) => {
     Promise.resolve(app.handler(req, res)).catch((err) => {
       console.error(err);
@@ -511,6 +577,6 @@ if (isDirectRun()) {
     });
   });
   server.listen(PORT, HOST, () => {
-    console.log(`ClearNine board listening on http://${HOST}:${PORT}`);
+    console.log(`${new Date().toISOString()} ClearNine board listening on http://${HOST}:${PORT}`);
   });
 }
