@@ -7,25 +7,27 @@ export function setHapticsEnabled(on: boolean): void {
   enabled = on;
 }
 
-export function hapticsEnabled(): boolean {
-  return enabled;
-}
-
-async function impact(style: ImpactStyle): Promise<void> {
+/** Android's own feedback, or a plain vibration where that is missing. */
+async function buzz(native: () => Promise<void>, pattern: number | number[]): Promise<void> {
   if (!enabled) return;
   try {
     if (Capacitor.isNativePlatform()) {
-      await Haptics.impact({ style });
+      await native();
       return;
     }
   } catch {
     /* fall through */
   }
   try {
-    navigator.vibrate?.(style === ImpactStyle.Heavy ? 24 : style === ImpactStyle.Medium ? 14 : 8);
+    navigator.vibrate?.(pattern);
   } catch {
     /* ignore */
   }
+}
+
+function impact(style: ImpactStyle): Promise<void> {
+  const ms = style === ImpactStyle.Heavy ? 24 : style === ImpactStyle.Medium ? 14 : 8;
+  return buzz(() => Haptics.impact({ style }), ms);
 }
 
 export function hapticTap(): void {
@@ -41,22 +43,7 @@ export function hapticClear(combo = 1): void {
 }
 
 export function hapticBad(): void {
-  if (!enabled) return;
-  void (async () => {
-    try {
-      if (Capacitor.isNativePlatform()) {
-        await Haptics.notification({ type: NotificationType.Warning });
-        return;
-      }
-    } catch {
-      /* fall through */
-    }
-    try {
-      navigator.vibrate?.([12, 40, 12]);
-    } catch {
-      /* ignore */
-    }
-  })();
+  void buzz(() => Haptics.notification({ type: NotificationType.Warning }), [12, 40, 12]);
 }
 
 export function hapticUndo(): void {

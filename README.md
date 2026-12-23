@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="public/clearnine-logo.png" alt="ClearNine logo" width="160" height="160" />
+  <img src="public/clearnine-logo.webp" alt="ClearNine logo" width="160" height="160" />
 </p>
 
 <h1 align="center">ClearNine</h1>

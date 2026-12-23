@@ -146,15 +146,6 @@ export async function submitScore(opts: {
   });
 }
 
-export async function pingBoard(): Promise<boolean> {
-  try {
-    const data = await api<{ ok?: boolean }>('/health');
-    return data.ok === true;
-  } catch {
-    return false;
-  }
-}
-
 /** v2: up to 1.15.0 the server ignored a new name, so what the old list calls posted may not be. */
 const STORAGE_POSTED = 'clearnine-board-posted-v2';
 

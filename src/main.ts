@@ -115,7 +115,6 @@ function applyCurrentLook(date = new Date()): void {
 
 applyCurrentLook();
 
-let sessionClears = 0;
 let hintTimer: ReturnType<typeof setTimeout> | null = null;
 let hintSlot: number | null = null;
 let cheeredBestThisGame = false;
@@ -134,18 +133,25 @@ let playSessionId = 0;
 let playReady = false;
 let clearAnimTimer: ReturnType<typeof setTimeout> | null = null;
 
-function modeTitle(mode: GameMode): string {
-  if (mode === 'puzzle') {
+function stopClearAnimTimer(): void {
+  if (clearAnimTimer) clearTimeout(clearAnimTimer);
+  clearAnimTimer = null;
+}
+
+function menuModeLabel(mode: GameMode, expert: boolean, week = weekKey()): string {
+  if (mode === 'daily') return expert ? 'Expert Daily' : 'Today’s Puzzle';
+  if (mode === 'weekly') return `Weekly · ${getWeeklyMandate(week).name}`;
+  if (mode === 'blitz') return 'Endgame Sprint';
+  return expert ? 'Expert Play' : 'Play';
+}
+
+/** Name of the run on screen. */
+function modeTitle(): string {
+  if (game.mode === 'puzzle') {
     const name = getPuzzle(game.puzzleId ?? '')?.name;
     return name ? `Puzzle · ${name}` : 'Puzzle';
   }
-  if (mode === 'daily') return game.expert ? 'Expert Daily' : 'Today’s Puzzle';
-  if (mode === 'weekly') {
-    const name = game.weeklyMandate()?.name ?? getWeeklyMandate(weekKey()).name;
-    return `Weekly · ${name}`;
-  }
-  if (mode === 'blitz') return 'Endgame Sprint';
-  return game.expert ? 'Expert Play' : 'Play';
+  return menuModeLabel(game.mode, game.expert, game.periodKey);
 }
 
 function bestTarget(): number {
@@ -154,6 +160,31 @@ function bestTarget(): number {
   if (game.mode === 'weekly') return getWeeklyBest(profile, game.periodKey);
   if (game.mode === 'blitz') return profile.bestBlitz;
   return game.expert ? profile.bestClassicExpert : profile.bestClassic;
+}
+
+function showTips(onDone?: () => void): void {
+  showTutorial(() => {
+    profile.seenTutorial = true;
+    saveProfile(profile);
+    hapticTap();
+    sfx.nice();
+    onDone?.();
+  });
+}
+
+/** Save a changed setting and show it, with the usual tap feedback. */
+function settingChanged(show: () => void = showSettings): void {
+  saveProfile(profile);
+  hapticTap();
+  sfx.tap();
+  show();
+}
+
+function toggleMute(): void {
+  sfx.toggleMute();
+  profile.mute = sfx.muted;
+  saveProfile(profile);
+  hapticTap();
 }
 
 const handlers: ScreenHandlers = {
@@ -182,59 +213,41 @@ const handlers: ScreenHandlers = {
     if (!isThemeUnlocked(profile, id)) return;
     profile.themeId = id;
     profile.seasonal = 'off';
-    saveProfile(profile);
     applyCurrentLook();
-    hapticTap();
-    sfx.tap();
-    showThemes();
+    settingChanged(showThemes);
     showToast(`${THEMES.find((t) => t.id === id)?.name ?? id} colors are on`);
   },
   onSelectSeason: () => {
     profile.seasonal = 'auto';
-    saveProfile(profile);
     applyCurrentLook();
-    hapticTap();
-    sfx.tap();
-    showThemes();
+    settingChanged(showThemes);
     const season = getActiveSeason(new Date());
     showToast(season ? `${season.name} colors are on` : 'Seasonal colors are on');
   },
   onToggleSeasonal: () => {
     profile.seasonal = profile.seasonal === 'off' ? 'auto' : 'off';
-    saveProfile(profile);
     applyCurrentLook();
-    hapticTap();
-    sfx.tap();
-    showSettings();
+    settingChanged();
   },
   onToggleBlockStyle: () => {
     profile.blockStyle = profile.blockStyle === 'varied' ? 'uniform' : 'varied';
-    saveProfile(profile);
     applyCurrentLook();
-    hapticTap();
-    sfx.tap();
-    showSettings();
+    settingChanged();
   },
   onToggleMute: () => {
-    sfx.toggleMute();
-    profile.mute = sfx.muted;
-    saveProfile(profile);
-    hapticTap();
+    toggleMute();
     showSettings();
   },
   onToggleHaptics: () => {
     profile.haptics = !profile.haptics;
     setHapticsEnabled(profile.haptics);
     saveProfile(profile);
-    if (profile.haptics) hapticTap();
+    hapticTap();
     showSettings();
   },
   onToggleExpert: () => {
     profile.expertMode = !profile.expertMode;
-    saveProfile(profile);
-    hapticTap();
-    sfx.tap();
-    showSettings();
+    settingChanged();
     showToast(
       profile.expertMode
         ? 'Expert Mode on — harder options unlocked'
@@ -243,18 +256,12 @@ const handlers: ScreenHandlers = {
   },
   onToggleHoldOption: () => {
     profile.holdOption = !profile.holdOption;
-    saveProfile(profile);
-    hapticTap();
-    sfx.tap();
-    showSettings();
+    settingChanged();
     showToast(profile.holdOption ? 'Hold slot on for Play' : 'Hold slot off');
   },
   onCycleDealDepth: () => {
     profile.dealDepth = nextDealDepth(profile.dealDepth);
-    saveProfile(profile);
-    hapticTap();
-    sfx.tap();
-    showSettings();
+    settingChanged();
     const name =
       profile.dealDepth === 'gentle' ? 'Gentle' : profile.dealDepth === 'deep' ? 'Deep' : 'Normal';
     showToast(`Piece difficulty: ${name}`);
@@ -285,39 +292,18 @@ const handlers: ScreenHandlers = {
   onCheckUpdate: () => {
     void runUpdateCheck({ force: true, fromSettings: true });
   },
-  onShowTips: () => {
-    showTutorial(() => {
-      if (!profile.seenTutorial) {
-        profile.seenTutorial = true;
-        saveProfile(profile);
-      }
-      hapticTap();
-      sfx.nice();
-    });
-  },
+  onShowTips: () => showTips(),
 };
 
-function menuModeLabel(mode: GameMode, expert: boolean): string {
-  if (mode === 'daily') return expert ? 'Expert Daily' : 'Today’s Puzzle';
-  if (mode === 'weekly') return `Weekly · ${getWeeklyMandate(weekKey()).name}`;
-  if (mode === 'blitz') return 'Endgame Sprint';
-  return expert ? 'Expert Play' : 'Play';
+function recordRun(run: SavedRun): void {
+  // Only a Daily belongs to its own date. Any other run is listed under the day it ended.
+  recordGameFinished(profile, { ...run, date: run.mode === 'daily' ? run.date : undefined });
+  checkAndToastGoals();
 }
 
 /** Count a run that is being closed before the board filled up. */
 function creditRun(run: SavedRun): void {
-  if (run.mode === 'puzzle' || run.score <= 0) return;
-  recordGameFinished(profile, {
-    mode: run.mode,
-    score: run.score,
-    cleared: run.cleared,
-    week: run.week,
-    date: run.mode === 'daily' ? run.date : undefined,
-    expert: run.expert,
-    practice: run.practice,
-    dailyGoalMet: run.dailyGoalMet,
-  });
-  checkAndToastGoals();
+  if (run.mode !== 'puzzle' && run.score > 0) recordRun(run);
 }
 
 /** Daily and Weekly runs left unfinished when their day or week ended still count. */
@@ -354,15 +340,20 @@ async function beginMode(mode: GameMode): Promise<void> {
 type AppView = 'home' | 'play' | 'panel' | 'board' | 'puzzles';
 let appView: AppView = 'home';
 
-function showHome(): void {
-  if (appView === 'play' && game.mode === 'puzzle' && game.puzzleWon) commitPuzzleSolve();
-  if (appView === 'play' && playReady && !game.gameOver && !game.puzzleWon) {
-    game.persist();
+/** Save the run on screen, if there is one, and take the current screen down. */
+function leaveScreen(): void {
+  if (appView === 'play') {
+    commitPuzzleSolve();
+    if (playReady && !game.gameOver && !game.puzzleWon) game.persist();
   }
   stopHintTimer();
   teardownPlayLayout();
   teardownHomeLayout();
   profile = loadProfile();
+}
+
+function showHome(): void {
+  leaveScreen();
   settleExpiredRuns();
   void syncBoardBests();
   appView = 'home';
@@ -374,57 +365,87 @@ function showHome(): void {
 }
 
 function showPuzzleList(): void {
-  if (appView === 'play' && game.puzzleWon) commitPuzzleSolve();
-  if (appView === 'play' && playReady && !game.gameOver && !game.puzzleWon) game.persist();
+  leaveScreen();
   puzzleSolveSnapshot = null;
-  stopHintTimer();
-  teardownPlayLayout();
-  teardownHomeLayout();
-  profile = loadProfile();
   appView = 'puzzles';
   transitionScreen(app, () => {
     renderPuzzles(app, profile, handlers, puzzleResumeId());
   });
 }
 
-function startPuzzle(id: string): void {
-  puzzleSolveSnapshot = null;
-  teardownHomeLayout();
+/** Clear away the run on screen, so nothing of it reaches the next one. */
+function resetRun(): void {
   cancelDrag();
-  playReady = false;
-  sessionClears = 0;
-  cheeredBestThisGame = false;
+  stopClearAnimTimer();
+  puzzleSolveSnapshot = null;
+  selectedTrayForHold = null;
   gameOverFinalized = false;
   sfx.resetPhrase();
+}
+
+/** Paint a run that was just loaded or dealt. */
+function showRun(): void {
+  // A run that was already past the best was celebrated before the player left it.
+  cheeredBestThisGame = game.score > bestTarget();
+  paintBoard();
+  paintTray(true);
+  paintHold();
+  updateHud(true);
+  hideGameOver();
+  requestAnimationFrame(() => {
+    fitBoardToWrap();
+    boardEl.classList.add('board-enter');
+    setTimeout(() => boardEl.classList.remove('board-enter'), 420);
+    maybeShowHoldCoach();
+  });
+  if (game.puzzleWon || game.gameOver) showGameOver();
+  else resetHintTimer();
+}
+
+/** Go to the play screen. `load` replaces the previous run once its screen is gone. */
+function openPlay(load: () => void): void {
+  teardownHomeLayout();
+  resetRun();
+  playReady = false;
   playSessionId += 1;
   const session = playSessionId;
-  if (clearAnimTimer) {
-    clearTimeout(clearAnimTimer);
-    clearAnimTimer = null;
-  }
   appView = 'play';
   transitionScreen(app, () => {
     if (session !== playSessionId) return;
+    load();
+    // After loading: a resumed run keeps its own Hold setting, and that decides whether the slot is built.
+    mountPlayUi();
+    playReady = true;
+    showRun();
+  });
+}
+
+function startPuzzle(id: string): void {
+  openPlay(() => {
     game.configurePuzzle(id);
-    mountPlayUi('puzzle');
     // Same puzzle id resumes the local save. A different id, a win, or a fail starts fresh.
     game.loadOrNew();
-    playReady = true;
-    sessionClears = game.clearsThisGame;
-    displayedScore = 0;
-    paintBoard();
-    paintTray(true);
-    paintHold();
-    updateHud(true);
-    hideGameOver();
-    requestAnimationFrame(() => {
-      fitBoardToWrap();
-      boardEl.classList.add('board-enter');
-      setTimeout(() => boardEl.classList.remove('board-enter'), 420);
-    });
-    if (game.puzzleWon || game.gameOver) showPuzzleEnd();
-    else resetHintTimer();
   });
+}
+
+function startPlay(mode: GameMode, resume: boolean, expert = profile.expertMode): void {
+  openPlay(() => {
+    game.configure(mode, {
+      dailyDate: todayKey(),
+      week: weekKey(),
+      expert,
+      holdOption: profile.holdOption,
+      dealDepth: profile.dealDepth,
+    });
+    if (resume) game.loadOrNew();
+    else game.newGame();
+  });
+}
+
+function startFresh(): void {
+  resetRun();
+  game.newGame();
+  showRun();
 }
 
 function refreshSeasonalLook(date = new Date()): void {
@@ -439,39 +460,31 @@ function refreshSeasonalLook(date = new Date()): void {
   if (shownDay !== day || shownSeason !== season) showHome();
 }
 
-function showRecords(): void {
+function showPanel(render: () => void): void {
   teardownHomeLayout();
   profile = loadProfile();
   appView = 'panel';
-  transitionScreen(app, () => renderRecords(app, profile, handlers));
+  transitionScreen(app, render);
+}
+
+function showRecords(): void {
+  showPanel(() => renderRecords(app, profile, handlers));
 }
 
 function showGoals(): void {
-  teardownHomeLayout();
-  profile = loadProfile();
-  appView = 'panel';
-  transitionScreen(app, () => renderGoals(app, profile, handlers));
+  showPanel(() => renderGoals(app, profile, handlers));
 }
 
 function showThemes(): void {
-  teardownHomeLayout();
-  profile = loadProfile();
-  appView = 'panel';
-  transitionScreen(app, () => renderThemes(app, profile, handlers));
+  showPanel(() => renderThemes(app, profile, handlers));
 }
 
 function showSettings(): void {
-  teardownHomeLayout();
-  profile = loadProfile();
-  appView = 'panel';
-  transitionScreen(app, () => renderSettings(app, profile, handlers));
+  showPanel(() => renderSettings(app, profile, handlers));
 }
 
 function showHowTo(): void {
-  teardownHomeLayout();
-  profile = loadProfile();
-  appView = 'panel';
-  transitionScreen(app, () => renderHowTo(app, handlers, profile.expertMode));
+  showPanel(() => renderHowTo(app, handlers, profile.expertMode));
 }
 
 let boardTab: BoardTab = 'classic';
@@ -544,65 +557,6 @@ async function postOwedBests(): Promise<void> {
   }
 }
 
-function startPlay(mode: GameMode, resume: boolean, expert = profile.expertMode): void {
-  teardownHomeLayout();
-  cancelDrag();
-  playReady = false;
-  sessionClears = 0;
-  cheeredBestThisGame = false;
-  gameOverFinalized = false;
-  sfx.resetPhrase();
-  playSessionId += 1;
-  const session = playSessionId;
-  if (clearAnimTimer) {
-    clearTimeout(clearAnimTimer);
-    clearAnimTimer = null;
-  }
-  appView = 'play';
-  transitionScreen(app, () => {
-    if (session !== playSessionId) return;
-    // Configure here, not before the transition: until now `game` is the previous run.
-    game.configure(mode, {
-      dailyDate: todayKey(),
-      week: weekKey(),
-      expert,
-      holdOption: profile.holdOption,
-      dealDepth: profile.dealDepth,
-    });
-    if (resume) {
-      game.loadOrNew();
-    } else {
-      game.newGame();
-    }
-    // After loading: a resumed run keeps its own Hold setting, and that decides whether the slot is built.
-    mountPlayUi(mode);
-    playReady = true;
-    // A run that was already past the best was celebrated before the player left it.
-    cheeredBestThisGame = game.score > bestTarget();
-    sessionClears = game.clearsThisGame;
-    displayedScore = game.score;
-    paintBoard();
-    paintTray(true);
-    paintHold();
-    updateHud(true);
-    hideGameOver();
-    requestAnimationFrame(() => {
-      fitBoardToWrap();
-      const wrap = boardEl?.parentElement;
-      const wrapH = wrap?.clientHeight ?? 0;
-      const starved = wrapH > 0 && wrapH < 220;
-      app.classList.toggle('play-compact', starved && (profile.expertMode || game.holdEnabled()));
-      if (starved) {
-        requestAnimationFrame(() => fitBoardToWrap());
-      }
-      boardEl.classList.add('board-enter');
-      setTimeout(() => boardEl.classList.remove('board-enter'), 420);
-      maybeShowHoldCoach();
-    });
-    resetHintTimer();
-  });
-}
-
 function maybeShowHoldCoach(): void {
   if (!game.holdEnabled() || profile.seenHoldCoach) return;
   showHoldCoach(() => {
@@ -611,8 +565,8 @@ function maybeShowHoldCoach(): void {
   });
 }
 
-function mountPlayUi(mode: GameMode): void {
-  const modeLabel = modeTitle(mode);
+function mountPlayUi(): void {
+  const puzzle = game.mode === 'puzzle';
   const holdHtml = game.holdEnabled()
     ? `<div class="hold-wrap">
         <div class="hold-slot" id="hold-slot" role="button" tabindex="0" aria-label="Hold piece">
@@ -625,13 +579,13 @@ function mountPlayUi(mode: GameMode): void {
   app.classList.add('play-layout');
   app.innerHTML = `
     <header class="play-top">
-      <button type="button" class="text-btn menu-nav-btn" id="home-btn">${mode === 'puzzle' ? 'Puzzles' : 'Menu'}</button>
-      <div class="play-mode" id="mode-badge">${modeLabel}</div>
+      <button type="button" class="text-btn menu-nav-btn" id="home-btn">${puzzle ? 'Puzzles' : 'Menu'}</button>
+      <div class="play-mode" id="mode-badge">${modeTitle()}</div>
     </header>
 
     <div class="score-bar">
       <div class="score-block">
-        <span class="score-label" id="score-label">${mode === 'puzzle' ? 'Objective' : 'Your score'}</span>
+        <span class="score-label" id="score-label">${puzzle ? 'Objective' : 'Your score'}</span>
         <span class="score-value" id="score">0</span>
       </div>
       <div class="score-block">
@@ -663,8 +617,8 @@ function mountPlayUi(mode: GameMode): void {
         <span class="tool-meta">Tap to change</span>
       </button>
       <button type="button" class="tool-btn" id="new-btn">
-        <span class="tool-title">${mode === 'puzzle' ? 'Retry' : 'New Game'}</span>
-        <span class="tool-meta">${mode === 'puzzle' ? 'Same puzzle' : 'Start over'}</span>
+        <span class="tool-title">${puzzle ? 'Retry' : 'New Game'}</span>
+        <span class="tool-meta">${puzzle ? 'Same puzzle' : 'Start over'}</span>
       </button>
     </div>
 
@@ -696,41 +650,21 @@ function teardownPlayLayout(): void {
   cancelDrag();
   playReady = false;
   stopScoreAnim();
-  if (clearAnimTimer) {
-    clearTimeout(clearAnimTimer);
-    clearAnimTimer = null;
-  }
+  stopClearAnimTimer();
   playSessionId += 1;
-  app.classList.remove('play-layout');
-  app.classList.remove('play-compact');
+  app.classList.remove('play-layout', 'play-compact');
   window.removeEventListener('resize', fitBoardToWrap);
   window.visualViewport?.removeEventListener('resize', fitBoardToWrap);
 }
 
 /** Keep the square board inside the free space between score and tray. */
 function fitBoardToWrap(): void {
-  if (!boardEl || !boardEl.isConnected) return;
-  const wrap = boardEl.parentElement;
-  if (!wrap) return;
-  if (app.classList.contains('play-layout') && (profile.expertMode || game.holdEnabled())) {
-    const starved = wrap.clientHeight > 0 && wrap.clientHeight < 220;
-    const was = app.classList.contains('play-compact');
-    app.classList.toggle('play-compact', starved);
-    if (was !== starved) {
-      // chrome size changed — remeasure after layout
-      requestAnimationFrame(() => {
-        if (!boardEl?.isConnected) return;
-        const w2 = boardEl.parentElement;
-        if (!w2) return;
-        const w = w2.clientWidth;
-        const h = w2.clientHeight;
-        if (w < 40 || h < 40) return;
-        const size = Math.floor(Math.min(w, h));
-        boardEl.style.width = `${size}px`;
-        boardEl.style.height = `${size}px`;
-      });
-    }
-  }
+  const wrap = boardEl?.isConnected ? boardEl.parentElement : null;
+  if (!wrap || !app.classList.contains('play-layout')) return;
+  // Always judged at full size. Judged while compact, the space gained would switch compact off again.
+  app.classList.remove('play-compact');
+  const starved = wrap.clientHeight > 0 && wrap.clientHeight < 220;
+  app.classList.toggle('play-compact', starved && (profile.expertMode || game.holdEnabled()));
   const w = wrap.clientWidth;
   const h = wrap.clientHeight;
   if (w < 40 || h < 40) return;
@@ -862,10 +796,7 @@ function bindPlayDom(): void {
   holdPreview = app.querySelector('#hold-preview');
 
   muteBtn.addEventListener('click', () => {
-    sfx.toggleMute();
-    profile.mute = sfx.muted;
-    saveProfile(profile);
-    hapticTap();
+    toggleMute();
     updateHud(true);
   });
 
@@ -875,11 +806,7 @@ function bindPlayDom(): void {
     const result = game.undo();
     if (!result.ok) return false;
     // A pending clear animation must not pop the game-over overlay for a move we just undid.
-    if (clearAnimTimer) {
-      clearTimeout(clearAnimTimer);
-      clearAnimTimer = null;
-    }
-    sessionClears = game.clearsThisGame;
+    stopClearAnimTimer();
     revertPuzzleSolveIfUndone();
     if (result.placement && game.mode !== 'puzzle') {
       reversePlacement(profile, {
@@ -902,14 +829,11 @@ function bindPlayDom(): void {
     return true;
   };
 
-  undoBtn.addEventListener('click', () => {
-    performUndo();
-  });
+  undoBtn.addEventListener('click', performUndo);
 
   newBtn.addEventListener('click', () => {
     void (async () => {
       if (game.mode === 'puzzle') {
-        hideGameOver();
         startFresh();
         return;
       }
@@ -925,15 +849,7 @@ function bindPlayDom(): void {
     })();
   });
 
-  homeBtn.addEventListener('click', () => {
-    if (game.mode === 'puzzle') {
-      commitPuzzleSolve();
-      showPuzzleList();
-      return;
-    }
-    finalizeGameOverIfNeeded();
-    showHome();
-  });
+  homeBtn.addEventListener('click', leavePlay);
   againBtn.addEventListener('click', () => {
     if (game.mode === 'puzzle') {
       if (game.puzzleWon) {
@@ -942,7 +858,6 @@ function bindPlayDom(): void {
         if (next) startPuzzle(next);
         else showPuzzleList();
       } else {
-        hideGameOver();
         startFresh();
       }
       return;
@@ -951,30 +866,20 @@ function bindPlayDom(): void {
     startFresh();
   });
   shareBtn.addEventListener('click', () => void shareRunScore());
-  overHomeBtn.addEventListener('click', () => {
-    if (game.mode === 'puzzle') {
-      commitPuzzleSolve();
-      showPuzzleList();
-      return;
-    }
-    finalizeGameOverIfNeeded();
-    showHome();
-  });
+  overHomeBtn.addEventListener('click', leavePlay);
   overUndoBtn.addEventListener('click', () => {
     if (!performUndo()) return;
     hideGameOver();
     gameOverFinalized = false;
   });
 
-  if (holdSlotBtn) {
-    bindHoldDrag(holdSlotBtn);
-  }
+  if (holdSlotBtn) bindDrag(holdSlotBtn, -1);
 }
 
 function buildBoard(): void {
   boardEl.innerHTML = '';
   cells.length = 0;
-  ghostCells = [];
+  clearGhostHighlight();
   painted = new Array(BOARD_SIZE * BOARD_SIZE).fill(-1);
   for (let r = 0; r < BOARD_SIZE; r++) {
     for (let c = 0; c < BOARD_SIZE; c++) {
@@ -1161,6 +1066,13 @@ function snapScore(): void {
   scoreEl.textContent = String(game.score);
 }
 
+/** Play a CSS animation again from its start. */
+function replayAnimation(el: HTMLElement, className: string): void {
+  el.classList.remove(className);
+  void el.offsetWidth;
+  el.classList.add(className);
+}
+
 function animateScoreTo(target: number): void {
   stopScoreAnim();
   const gen = scoreAnimGen;
@@ -1177,9 +1089,7 @@ function animateScoreTo(target: number): void {
     stopScoreAnim();
     displayedScore = target;
     scoreEl.textContent = String(target);
-    scoreEl.classList.remove('score-pulse');
-    void scoreEl.offsetWidth;
-    scoreEl.classList.add('score-pulse');
+    replayAnimation(scoreEl, 'score-pulse');
   };
   const step = (now: number) => {
     if (gen !== scoreAnimGen) return;
@@ -1199,8 +1109,7 @@ function animateScoreTo(target: number): void {
 }
 
 function updateHud(snap = false): void {
-  const puzzleMode = game.mode === 'puzzle';
-  if (puzzleMode) {
+  if (game.mode === 'puzzle') {
     stopScoreAnim();
     const puzzle = getPuzzle(game.puzzleId ?? '');
     scoreLabel.textContent = 'Objective';
@@ -1217,16 +1126,11 @@ function updateHud(snap = false): void {
       : '';
     displayedScore = 0;
     beatTargetEl.hidden = true;
-  } else if (snap) {
-    scoreEl.classList.remove('score-objective');
-    scoreLabel.textContent = 'Your score';
-    snapScore();
   } else {
     scoreEl.classList.remove('score-objective');
     scoreLabel.textContent = 'Your score';
-    animateScoreTo(game.score);
-  }
-  if (!puzzleMode) {
+    if (snap) snapScore();
+    else animateScoreTo(game.score);
     const target = bestTarget();
     if (game.mode === 'daily') {
       bestLabel.textContent = game.expert ? 'Expert best' : 'Best today';
@@ -1274,14 +1178,16 @@ function updateHud(snap = false): void {
   undoMeta.textContent = game.mode === 'puzzle'
     ? (game.canUndo() ? 'Ready' : '—')
     : `${game.undosLeft} left`;
-  if (hintSlot === null) {
-    hintEl.textContent = game.mode === 'puzzle'
-      ? puzzleHint()
-      : game.holdEnabled()
-        ? 'Drag a piece — or tap one, then Hold to park it'
-        : 'Your pieces — drag one onto the board';
-    hintEl.classList.remove('hint-active');
-  }
+  if (hintSlot === null) showDefaultHint();
+}
+
+function showDefaultHint(): void {
+  hintEl.textContent = game.mode === 'puzzle'
+    ? puzzleHint()
+    : game.holdEnabled()
+      ? 'Your pieces — drag one, or tap then Hold to park'
+      : 'Your pieces — drag one onto the board';
+  hintEl.classList.remove('hint-active');
 }
 
 function puzzleHint(): string {
@@ -1302,14 +1208,7 @@ function clearHintHighlight(): void {
     trayEl.querySelectorAll('.hint-pulse').forEach((el) => el.classList.remove('hint-pulse'));
   }
   holdSlotBtn?.classList.remove('hint-pulse');
-  if (hintEl) {
-    hintEl.textContent = game.mode === 'puzzle'
-      ? puzzleHint()
-      : game.holdEnabled()
-        ? 'Your pieces — drag one, or tap then Hold to park'
-        : 'Your pieces — drag one onto the board';
-    hintEl.classList.remove('hint-active');
-  }
+  if (hintEl) showDefaultHint();
 }
 
 function resetHintTimer(): void {
@@ -1370,9 +1269,7 @@ function maybeCheerNewBest(): void {
 
 function flashCelebrate(text: string): void {
   celebrateBanner.textContent = text;
-  celebrateBanner.classList.remove('show');
-  void celebrateBanner.offsetWidth;
-  celebrateBanner.classList.add('show');
+  replayAnimation(celebrateBanner, 'show');
 }
 
 /** Calm one-time note when a Daily bonus goal is first met. The run keeps going. */
@@ -1443,20 +1340,8 @@ function creditRunInProgress(): void {
 function finalizeGameOverIfNeeded(): void {
   if (gameOverFinalized || !playReady || !game.gameOver) return;
   gameOverFinalized = true;
-  const practice = game.practiceRun();
-  recordGameFinished(profile, {
-    mode: game.mode,
-    score: game.score,
-    cleared: sessionClears,
-    week: game.mode === 'weekly' ? game.periodKey : undefined,
-    date: game.mode === 'daily' ? game.periodKey : undefined,
-    expert: game.expert,
-    practice,
-    dailyGoalMet: game.mode === 'daily' && game.dailyProgress()?.met === true,
-  });
-  saveProfile(profile);
-  checkAndToastGoals();
-  if (!practice) scorePost = maybeSubmitBoardScore();
+  recordRun(game.runSummary());
+  if (!game.practiceRun()) scorePost = maybeSubmitBoardScore();
 }
 
 async function maybeSubmitBoardScore(): Promise<void> {
@@ -1479,7 +1364,7 @@ async function maybeSubmitBoardScore(): Promise<void> {
       mode,
       expert,
       score,
-      cleared: sessionClears,
+      cleared: game.clearsThisGame,
       periodKey,
     });
     if (result.ok) markPosted(name, mode, expert, periodKey, score);
@@ -1496,30 +1381,6 @@ async function maybeSubmitBoardScore(): Promise<void> {
       showToast('Leaderboard not reachable — your best will post later');
     }
   }
-}
-
-function startFresh(): void {
-  cancelDrag();
-  hideGameOver();
-  sessionClears = 0;
-  cheeredBestThisGame = false;
-  gameOverFinalized = false;
-  sfx.resetPhrase();
-  selectedTrayForHold = null;
-  if (clearAnimTimer) {
-    clearTimeout(clearAnimTimer);
-    clearAnimTimer = null;
-  }
-  game.newGame();
-  displayedScore = 0;
-  paintBoard();
-  paintTray(true);
-  paintHold();
-  updateHud(true);
-  fitBoardToWrap();
-  boardEl.classList.add('board-enter');
-  setTimeout(() => boardEl.classList.remove('board-enter'), 420);
-  resetHintTimer();
 }
 
 function showGameOver(): void {
@@ -1588,7 +1449,7 @@ function hideGameOver(): void {
 }
 
 async function shareRunScore(): Promise<void> {
-  const text = `ClearNine ${modeTitle(game.mode)}: ${game.score} points${game.expert ? ' · Expert' : ''} · v${APP_VERSION}`;
+  const text = `ClearNine ${modeTitle()}: ${game.score} points${game.expert ? ' · Expert' : ''} · v${APP_VERSION}`;
   try {
     if (navigator.share) {
       await navigator.share({ title: 'ClearNine', text });
@@ -1649,86 +1510,41 @@ function playClearSweeps(clears: ClearResult): void {
   const boardRect = boardEl.getBoundingClientRect();
   let bandIndex = 0;
 
-  const addBand = (
-    className: string,
-    left: number,
-    top: number,
-    width: number,
-    height: number,
-  ): void => {
+  /** One band over the cells from (r1,c1) to (r2,c2). */
+  const addBand = (className: string, r1: number, c1: number, r2: number, c2: number): void => {
+    const a = cellAt(r1, c1).getBoundingClientRect();
+    const b = cellAt(r2, c2).getBoundingClientRect();
     const band = document.createElement('div');
     band.className = `sweep-band ${className}`;
-    band.style.left = `${left}px`;
-    band.style.top = `${top}px`;
-    band.style.width = `${width}px`;
-    band.style.height = `${height}px`;
+    band.style.left = `${a.left - boardRect.left}px`;
+    band.style.top = `${a.top - boardRect.top}px`;
+    band.style.width = `${b.right - a.left}px`;
+    band.style.height = `${b.bottom - a.top}px`;
     band.style.animationDelay = `${bandIndex * 45}ms`;
     layer.appendChild(band);
     bandIndex += 1;
   };
 
-  for (const r of clears.rows) {
-    const a = cellAt(r, 0).getBoundingClientRect();
-    const b = cellAt(r, BOARD_SIZE - 1).getBoundingClientRect();
-    addBand(
-      'sweep-row',
-      a.left - boardRect.left,
-      a.top - boardRect.top,
-      b.right - a.left,
-      a.height,
-    );
-  }
-
-  for (const c of clears.cols) {
-    const a = cellAt(0, c).getBoundingClientRect();
-    const b = cellAt(BOARD_SIZE - 1, c).getBoundingClientRect();
-    addBand(
-      'sweep-col',
-      a.left - boardRect.left,
-      a.top - boardRect.top,
-      a.width,
-      b.bottom - a.top,
-    );
-  }
-
+  const last = BOARD_SIZE - 1;
+  for (const r of clears.rows) addBand('sweep-row', r, 0, r, last);
+  for (const c of clears.cols) addBand('sweep-col', 0, c, last, c);
   for (const { br, bc } of clears.regions) {
-    const a = cellAt(br * REGION, bc * REGION).getBoundingClientRect();
-    const b = cellAt(
-      br * REGION + REGION - 1,
-      bc * REGION + REGION - 1,
-    ).getBoundingClientRect();
-    addBand(
-      'region-seal',
-      a.left - boardRect.left,
-      a.top - boardRect.top,
-      b.right - a.left,
-      b.bottom - a.top,
-    );
+    const r = br * REGION;
+    const c = bc * REGION;
+    addBand('region-seal', r, c, r + REGION - 1, c + REGION - 1);
   }
 
   setTimeout(() => layer.remove(), 560 + bandIndex * 45);
 }
 
-/** Cascade clear cells from centroid outward (ms delay per cell). */
-function clearCascadeDelays(
-  cellsList: { r: number; c: number }[],
-): Map<string, number> {
-  const delays = new Map<string, number>();
-  if (cellsList.length === 0) return delays;
-  const cr =
-    cellsList.reduce((s, x) => s + x.r, 0) / cellsList.length;
-  const cc =
-    cellsList.reduce((s, x) => s + x.c, 0) / cellsList.length;
-  let maxDist = 0.001;
-  const dists = cellsList.map(({ r, c }) => {
-    const d = Math.hypot(r - cr, c - cc);
-    maxDist = Math.max(maxDist, d);
-    return d;
-  });
-  cellsList.forEach(({ r, c }, i) => {
-    delays.set(`${r},${c}`, Math.round((dists[i]! / maxDist) * 240));
-  });
-  return delays;
+/** Cascade clear cells from centroid outward (ms delay per cell, in the same order). */
+function clearCascadeDelays(cellsList: { r: number; c: number }[]): number[] {
+  const n = cellsList.length;
+  const cr = cellsList.reduce((s, x) => s + x.r, 0) / n;
+  const cc = cellsList.reduce((s, x) => s + x.c, 0) / n;
+  const dists = cellsList.map(({ r, c }) => Math.hypot(r - cr, c - cc));
+  const maxDist = Math.max(0.001, ...dists);
+  return dists.map((d) => Math.round((d / maxDist) * 240));
 }
 
 function spawnConfetti(bits: number = CONFETTI_BURST): void {
@@ -1753,9 +1569,7 @@ function spawnConfetti(bits: number = CONFETTI_BURST): void {
 }
 
 function shakeBoard(): void {
-  boardEl.classList.remove('board-shake');
-  void boardEl.offsetWidth;
-  boardEl.classList.add('board-shake');
+  replayAnimation(boardEl, 'board-shake');
   setTimeout(() => boardEl.classList.remove('board-shake'), 360);
 }
 
@@ -1806,30 +1620,17 @@ function syncBoardWeather(combo: number, streak: number, cleared: boolean): void
   }
 }
 
-function flashBanners(combo: number, streak: number, cleared: boolean, allClear = false): void {
-  if (!cleared) {
-    syncBoardWeather(0, 0, false);
-    return;
-  }
-
+function flashBanners(combo: number, streak: number, allClear: boolean): void {
   syncBoardWeather(combo, streak, true);
-
+  flashCelebrate(allClear ? 'All clear!' : combo >= 3 ? 'Amazing!' : 'Nice!');
   if (combo >= 2) {
     comboBanner.textContent = `Combo ×${combo}!`;
-    comboBanner.classList.remove('show', 'combo-big');
-    void comboBanner.offsetWidth;
-    comboBanner.classList.add('show');
-    if (combo >= 3) comboBanner.classList.add('combo-big');
-    flashCelebrate(allClear ? 'All clear!' : combo >= 3 ? 'Amazing!' : 'Nice!');
-  } else {
-    flashCelebrate(allClear ? 'All clear!' : 'Nice!');
+    comboBanner.classList.toggle('combo-big', combo >= 3);
+    replayAnimation(comboBanner, 'show');
   }
-
   if (streak >= 2) {
     streakBanner.textContent = `Streak ×${streak}`;
-    streakBanner.classList.remove('show');
-    void streakBanner.offsetWidth;
-    streakBanner.classList.add('show');
+    replayAnimation(streakBanner, 'show');
   }
 }
 
@@ -1846,8 +1647,11 @@ function showScorePop(points: number, clientX: number, clientY: number): void {
 
 /** Cells carrying a placement preview, so a pointer move only touches those. */
 let ghostCells: HTMLDivElement[] = [];
+/** The preview now showing. Most pointer moves stay on the same squares and redraw nothing. */
+let shownGhost = '';
 
 function clearGhostHighlight(): void {
+  shownGhost = '';
   for (const cell of ghostCells) {
     cell.classList.remove('ghost-ok', 'ghost-bad', 'ghost-snap');
   }
@@ -1861,7 +1665,10 @@ function highlightGhost(
   col: number,
   valid: boolean,
 ): void {
+  const ghost = `${row},${col},${valid}`;
+  if (ghost === shownGhost) return;
   clearGhostHighlight();
+  shownGhost = ghost;
   dragGhost.classList.add(valid ? 'ghost-valid' : 'ghost-invalid');
   for (const { r, c } of piece.cells) {
     const br = row + r;
@@ -1879,9 +1686,6 @@ type DragState = {
   trayIndex: number;
   piece: PieceDef;
   pointerId: number;
-  cellPx: number;
-  gapPx: number;
-  liftPx: number;
   moved: boolean;
   startX: number;
   startY: number;
@@ -1896,8 +1700,9 @@ let drag: DragState | null = null;
 let lastTrailAt = 0;
 
 /**
- * Drop the drag in progress without placing anything. Used when the touch is
- * cancelled, its tray slot goes away, or the position changes under it.
+ * End the drag in progress and put the screen back. Never places anything: a
+ * release does that itself. Also used when the touch is cancelled, its tray slot
+ * goes away, or the position changes under it.
  */
 function cancelDrag(): void {
   if (!drag) return;
@@ -1915,8 +1720,8 @@ function cancelDrag(): void {
   }
 }
 
-/** Put the tray back the way it should look after a drag ended without a move. */
-function settleAfterCancelledDrag(): void {
+/** Put the tray back the way it should look after a touch that made no move. */
+function settleWithoutMove(): void {
   if (appView !== 'play' || !playReady) return;
   paintTray();
   paintHold();
@@ -1931,7 +1736,7 @@ function capturePointer(el: HTMLElement, pointerId: number): void {
   }
 }
 
-function spawnDragTrail(left: number, top: number, width: number, height: number): void {
+function spawnDragTrail({ left, top, width, height }: GhostRect): void {
   const now = performance.now();
   if (now - lastTrailAt < 42) return;
   lastTrailAt = now;
@@ -1945,9 +1750,7 @@ function spawnDragTrail(left: number, top: number, width: number, height: number
   setTimeout(() => crumb.remove(), 320);
 }
 
-function pointerPos(e: PointerEvent): { x: number; y: number } {
-  return { x: e.clientX, y: e.clientY };
-}
+type GhostRect = { left: number; top: number; width: number; height: number };
 
 type GridMetrics = {
   left: number;
@@ -1997,13 +1800,12 @@ function boardGridMetrics(): GridMetrics {
  */
 function originFromGhostOverlay(
   piece: PieceDef,
-  ghostLeft: number,
-  ghostTop: number,
-  m: GridMetrics = boardGridMetrics(),
+  ghost: GhostRect,
+  m: GridMetrics,
 ): { row: number; col: number } | null {
   const { rows, cols } = pieceBounds(piece.cells);
-  const col = Math.round((ghostLeft - m.left) / m.pitch);
-  const row = Math.round((ghostTop - m.top) / m.pitch);
+  const col = Math.round((ghost.left - m.left) / m.pitch);
+  const row = Math.round((ghost.top - m.top) / m.pitch);
   // Extra slack past the board — especially below — for fingertip near edges.
   if (row < -3 || col < -3 || row > BOARD_SIZE + 3 || col > BOARD_SIZE + 3) {
     return null;
@@ -2018,97 +1820,71 @@ function originFromGhostOverlay(
 
 /** Prefer exact overlay; snap only 1 cell if slightly invalid (corners / bottom). */
 function resolvePlacement(
-  trayIndex: number,
   piece: PieceDef,
   naive: { row: number; col: number },
 ): { row: number; col: number; valid: boolean } {
-  const can =
-    trayIndex < 0
-      ? game.canPlaceHoldAt(naive.row, naive.col)
-      : game.canPlaceAt(trayIndex, naive.row, naive.col);
-  if (can) {
-    return { row: naive.row, col: naive.col, valid: true };
-  }
-  const snapped = findNearestPlacement(game.board, piece, naive.row, naive.col, 1);
-  if (snapped) {
-    const ok =
-      trayIndex < 0
-        ? game.canPlaceHoldAt(snapped.row, snapped.col)
-        : game.canPlaceAt(trayIndex, snapped.row, snapped.col);
-    if (ok) {
-      return { row: snapped.row, col: snapped.col, valid: true };
-    }
-  }
-  return { row: naive.row, col: naive.col, valid: false };
+  const place = findNearestPlacement(game.board, piece, naive.row, naive.col, 1);
+  return place ? { ...place, valid: true } : { ...naive, valid: false };
 }
 
-function ghostScreenRect(
-  x: number,
-  y: number,
-  piece: PieceDef,
-  cellPx: number,
-  gapPx: number,
-  liftPx: number,
-): { left: number; top: number; width: number; height: number } {
+/** Where the floating piece sits on screen. It is the piece that is aimed, not the finger. */
+function ghostScreenRect(e: PointerEvent, piece: PieceDef, m: GridMetrics): GhostRect {
   const { rows, cols } = pieceBounds(piece.cells);
-  const width = cols * cellPx + Math.max(0, cols - 1) * gapPx;
-  const height = rows * cellPx + Math.max(0, rows - 1) * gapPx;
+  const width = cols * m.cellPx + (cols - 1) * m.gapPx;
+  const height = rows * m.cellPx + (rows - 1) * m.gapPx;
   // Finger grips bottom-center; piece floats above so board stays visible.
-  return {
-    left: x - width / 2,
-    top: y - height - liftPx,
-    width,
-    height,
-  };
+  const lift = m.pitch * 1.25;
+  return { left: e.clientX - width / 2, top: e.clientY - height - lift, width, height };
 }
 
-function bindDrag(slot: HTMLDivElement, trayIndex: number): void {
+/** Let a slot's piece be dragged onto the board. `trayIndex` -1 is the Hold slot. */
+function bindDrag(slot: HTMLElement, trayIndex: number): void {
+  const fromHold = trayIndex < 0;
+
   slot.addEventListener('pointerdown', (e) => {
     // One drag at a time: a second finger must not take over the piece in hand.
-    if (drag) return;
-    const piece = game.tray[trayIndex];
-    if (!piece || game.gameOver) return;
+    if (drag || game.gameOver) return;
     e.preventDefault();
+    if (fromHold && selectedTrayForHold !== null) {
+      parkSelectedPiece(selectedTrayForHold);
+      return;
+    }
+    const piece = fromHold ? game.hold : game.tray[trayIndex];
+    if (!piece) {
+      if (fromHold) showToast('Tap a tray piece, then Hold');
+      return;
+    }
     stopHintTimer();
     clearHintHighlight();
     capturePointer(slot, e.pointerId);
-
-    const { x, y } = pointerPos(e);
-    const m = boardGridMetrics();
-    const liftPx = m.pitch * 1.25;
     drag = {
       trayIndex,
       piece,
       pointerId: e.pointerId,
-      cellPx: m.cellPx,
-      gapPx: m.gapPx,
-      liftPx,
       moved: false,
-      startX: x,
-      startY: y,
-      metrics: m,
+      startX: e.clientX,
+      startY: e.clientY,
+      metrics: boardGridMetrics(),
     };
     // Don't dim / show board ghost until the finger actually drags
     slot.classList.add('dragging');
   });
 
   slot.addEventListener('pointermove', (e) => {
-    if (!drag || drag.pointerId !== e.pointerId) return;
-    const { x, y } = pointerPos(e);
-    const dist = Math.hypot(x - drag.startX, y - drag.startY);
-    if (!drag.moved && dist < DRAG_THRESHOLD_PX) return;
+    if (!drag || drag.pointerId !== e.pointerId || drag.trayIndex !== trayIndex) return;
     if (!drag.moved) {
+      const dist = Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY);
+      if (dist < DRAG_THRESHOLD_PX) return;
       drag.moved = true;
-      slot.style.opacity = '0.25';
-      dragGhost.innerHTML = piecePreviewHtml(drag.piece, drag.cellPx, drag.gapPx);
+      slot.style.opacity = fromHold ? '0.35' : '0.25';
+      dragGhost.innerHTML = piecePreviewHtml(drag.piece, drag.metrics.cellPx, drag.metrics.gapPx);
       dragGhost.classList.add('active', 'ghost-lift');
     }
-    moveDragGhost(e);
-    updatePlacementGhost(e);
+    moveDragGhost(e, drag);
   });
 
-  slot.addEventListener('pointerup', (e) => onPointerEnd(e, slot));
-  slot.addEventListener('pointercancel', (e) => onPointerCancel(e));
+  slot.addEventListener('pointerup', onPointerEnd);
+  slot.addEventListener('pointercancel', onPointerCancel);
   // Only the slot losing capture counts. Touch input is first captured by the
   // child under the finger; moving capture to the slot makes that child report a
   // loss too, and that event bubbles up here.
@@ -2117,85 +1893,25 @@ function bindDrag(slot: HTMLDivElement, trayIndex: number): void {
   });
 }
 
-function bindHoldDrag(slot: HTMLElement): void {
-  slot.addEventListener('pointerdown', (e) => {
-    if (drag) return;
-    if (game.gameOver || !game.holdEnabled()) return;
-
-    // Tap Hold with a selected tray piece → park / swap
-    if (selectedTrayForHold !== null) {
-      e.preventDefault();
-      const swapped = game.swapHold(selectedTrayForHold);
-      if (swapped.ok) {
-        selectedTrayForHold = null;
-        sfx.tap();
-        hapticTap();
-        paintTray(swapped.dealt);
-        paintHold();
-        updateHud(true);
-        fitBoardToWrap();
-        if (swapped.dealt) sfx.refill();
-        if (swapped.dealt && game.hold) {
-          showToast('New pieces dealt — drag Hold onto the board anytime');
-        } else if (game.hold) {
-          showToast('Parked — drag it onto the board when you’re ready');
-        }
-        if (game.gameOver) showGameOver();
-        else resetHintTimer();
-      }
-      return;
-    }
-
-    if (!game.hold) {
-      e.preventDefault();
-      showToast('Tap a tray piece, then Hold');
-      return;
-    }
-
-    e.preventDefault();
-    stopHintTimer();
-    clearHintHighlight();
-    capturePointer(slot, e.pointerId);
-    const piece = game.hold;
-    const { x, y } = pointerPos(e);
-    const m = boardGridMetrics();
-    const liftPx = m.pitch * 1.25;
-    drag = {
-      trayIndex: -1,
-      piece,
-      pointerId: e.pointerId,
-      cellPx: m.cellPx,
-      gapPx: m.gapPx,
-      liftPx,
-      moved: false,
-      startX: x,
-      startY: y,
-      metrics: m,
-    };
-    slot.classList.add('dragging');
-  });
-  slot.addEventListener('pointermove', (e) => {
-    if (!drag || drag.pointerId !== e.pointerId || drag.trayIndex !== -1) return;
-    const { x, y } = pointerPos(e);
-    const dist = Math.hypot(x - drag.startX, y - drag.startY);
-    if (!drag.moved && dist < DRAG_THRESHOLD_PX) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      slot.style.opacity = '0.35';
-      dragGhost.innerHTML = piecePreviewHtml(drag.piece, drag.cellPx, drag.gapPx);
-      dragGhost.classList.add('active', 'ghost-lift');
-    }
-    moveDragGhost(e);
-    updatePlacementGhost(e);
-  });
-  slot.addEventListener('pointerup', (e) => onPointerEnd(e, slot));
-  slot.addEventListener('pointercancel', (e) => onPointerCancel(e));
-  // Only the slot losing capture counts. Touch input is first captured by the
-  // child under the finger; moving capture to the slot makes that child report a
-  // loss too, and that event bubbles up here.
-  slot.addEventListener('lostpointercapture', (e) => {
-    if (e.target === slot) onPointerCancel(e);
-  });
+/** Hold was tapped with a tray piece selected: park it, or swap it with the parked one. */
+function parkSelectedPiece(trayIndex: number): void {
+  const swapped = game.swapHold(trayIndex);
+  if (!swapped.ok) return;
+  selectedTrayForHold = null;
+  sfx.tap();
+  hapticTap();
+  paintTray(swapped.dealt);
+  paintHold();
+  updateHud(true);
+  fitBoardToWrap();
+  if (swapped.dealt) sfx.refill();
+  showToast(
+    swapped.dealt
+      ? 'New pieces dealt — drag Hold onto the board anytime'
+      : 'Parked — drag it onto the board when you’re ready',
+  );
+  if (game.gameOver) showGameOver();
+  else resetHintTimer();
 }
 
 /**
@@ -2205,15 +1921,10 @@ function bindHoldDrag(slot: HTMLElement): void {
 function onPointerCancel(e: PointerEvent): void {
   if (!drag || drag.pointerId !== e.pointerId) return;
   cancelDrag();
-  settleAfterCancelledDrag();
+  settleWithoutMove();
 }
 
-function ghostOverlapsBoard(
-  left: number,
-  top: number,
-  width: number,
-  height: number,
-): boolean {
+function ghostOverlapsBoard({ left, top, width, height }: GhostRect): boolean {
   const rect = boardEl.getBoundingClientRect();
   // Generous pad: finger sits below the piece, so bottom-row aims often sit outside the board.
   const pad = 28;
@@ -2225,88 +1936,51 @@ function ghostOverlapsBoard(
   );
 }
 
-function moveDragGhost(e: PointerEvent): void {
-  if (!drag || !drag.moved) return;
-  const { x, y } = pointerPos(e);
-  const rect = ghostScreenRect(x, y, drag.piece, drag.cellPx, drag.gapPx, drag.liftPx);
+/** Float the piece above the finger and preview where it would land. */
+function moveDragGhost(e: PointerEvent, { piece, metrics }: DragState): void {
+  const rect = ghostScreenRect(e, piece, metrics);
   dragGhost.style.left = `${rect.left}px`;
   dragGhost.style.top = `${rect.top}px`;
-  spawnDragTrail(rect.left, rect.top, rect.width, rect.height);
-}
-
-function updatePlacementGhost(e: PointerEvent): void {
-  if (!drag || !drag.moved) return;
-  const { x, y } = pointerPos(e);
-  const rect = ghostScreenRect(x, y, drag.piece, drag.cellPx, drag.gapPx, drag.liftPx);
-  const naive = originFromGhostOverlay(drag.piece, rect.left, rect.top, drag.metrics);
+  spawnDragTrail(rect);
+  const naive = originFromGhostOverlay(piece, rect, metrics);
   if (!naive) {
     clearGhostHighlight();
     return;
   }
-  const place = resolvePlacement(drag.trayIndex, drag.piece, naive);
-  highlightGhost(drag.piece, place.row, place.col, place.valid);
+  const place = resolvePlacement(piece, naive);
+  highlightGhost(piece, place.row, place.col, place.valid);
 }
 
-function onPointerEnd(e: PointerEvent, slot: HTMLElement): void {
+function onPointerEnd(e: PointerEvent): void {
   if (!drag || drag.pointerId !== e.pointerId) return;
-  const { x, y } = pointerPos(e);
-  const piece = drag.piece;
-  const trayIndex = drag.trayIndex;
-  const moved = drag.moved;
-  drag = null;
-  dragGhost.classList.remove('active', 'ghost-lift', 'ghost-valid', 'ghost-invalid');
-  clearGhostHighlight();
-  lastTrailAt = 0;
-  slot.style.opacity = '';
-  slot.classList.remove('dragging');
+  const { piece, trayIndex, moved } = drag;
+  cancelDrag();
 
   // Tap (or tiny jitter): select for Hold — never auto-place
   if (!moved) {
-    if (trayIndex >= 0 && game.holdEnabled()) {
+    if (trayIndex < 0) {
+      showToast('Drag this piece onto the board — no need to swap');
+    } else if (game.holdEnabled()) {
       selectedTrayForHold = selectedTrayForHold === trayIndex ? null : trayIndex;
       hapticTap();
-      paintTray();
-      paintHold();
-      if (selectedTrayForHold !== null) {
-        showToast('Selected — tap Hold to park it');
-      }
-      resetHintTimer();
-      return;
+      if (selectedTrayForHold !== null) showToast('Selected — tap Hold to park it');
     }
-    if (trayIndex < 0 && game.hold) {
-      showToast('Drag this piece onto the board — no need to swap');
-    }
-    paintTray();
-    paintHold();
-    resetHintTimer();
+    settleWithoutMove();
     return;
   }
 
   // Use the floating piece (not the finger) — finger is below the piece for bottom/corner aims.
+  // Measured again: the board may have moved since the piece was picked up.
   const m = boardGridMetrics();
-  const liftPx = m.pitch * 1.25;
-  const rect = ghostScreenRect(x, y, piece, m.cellPx, m.gapPx, liftPx);
-  const naive = originFromGhostOverlay(piece, rect.left, rect.top);
-
-  if (!naive || !ghostOverlapsBoard(rect.left, rect.top, rect.width, rect.height)) {
+  const rect = ghostScreenRect(e, piece, m);
+  const naive = originFromGhostOverlay(piece, rect, m);
+  if (!naive || !ghostOverlapsBoard(rect)) {
     // Released nowhere near the board — cancel quietly (not a failed place shake)
-    paintTray();
-    paintHold();
-    resetHintTimer();
+    settleWithoutMove();
     return;
   }
 
-  const place = resolvePlacement(trayIndex, piece, naive);
-  if (!place.valid) {
-    sfx.bad();
-    hapticBad();
-    shakeBoard();
-    paintTray();
-    paintHold();
-    resetHintTimer();
-    return;
-  }
-
+  const place = resolvePlacement(piece, naive);
   const result =
     trayIndex < 0
       ? game.tryPlaceHold(place.row, place.col)
@@ -2315,19 +1989,13 @@ function onPointerEnd(e: PointerEvent, slot: HTMLElement): void {
     sfx.bad();
     hapticBad();
     shakeBoard();
-    paintTray();
-    paintHold();
-    resetHintTimer();
+    settleWithoutMove();
     return;
   }
 
   selectedTrayForHold = null;
   // The previous move's clear timer would repaint its stale tray and game-over state.
-  if (clearAnimTimer) {
-    clearTimeout(clearAnimTimer);
-    clearAnimTimer = null;
-    for (const cell of cells) cell.style.animationDelay = '';
-  }
+  stopClearAnimTimer();
   if (game.mode !== 'puzzle') {
     recordPlacement(profile, {
       combo: result.score.comboMultiplier,
@@ -2340,7 +2008,6 @@ function onPointerEnd(e: PointerEvent, slot: HTMLElement): void {
     if (result.goalJustMet && game.mode === 'daily') bankDailyGoal(profile, game.periodKey);
     saveProfile(profile);
   }
-  sessionClears = game.clearsThisGame;
 
   // The board, tray and score are painted first and unconditionally. The tray is
   // rebuilt here, while no drag can be active, and never again from the clear
@@ -2363,16 +2030,20 @@ function onPointerEnd(e: PointerEvent, slot: HTMLElement): void {
     /* sound and celebration are cosmetic */
   }
 
-  if (result.clears.clearCount > 0) {
-    const delays = clearCascadeDelays(result.clears.cells);
-    let maxDelay = 0;
-    for (const { r, c } of result.clears.cells) {
+  const finishMove = (): void => {
+    if (game.puzzleWon || (result.gameOver && game.gameOver)) showGameOver();
+    else resetHintTimer();
+  };
+
+  const { clearCount, cells: clearedCells } = result.clears;
+  const { comboMultiplier: combo, streak, allClear, total } = result.score;
+  if (clearCount > 0) {
+    const delays = clearCascadeDelays(clearedCells);
+    clearedCells.forEach(({ r, c }, i) => {
       const cell = cellAt(r, c);
-      const delay = delays.get(`${r},${c}`) ?? 0;
-      maxDelay = Math.max(maxDelay, delay);
       cell.classList.add('flash-clear', 'clearing');
-      cell.style.animationDelay = `${delay}ms`;
-    }
+      cell.style.animationDelay = `${delays[i]}ms`;
+    });
 
     // Scheduled before the effects so a failing effect cannot skip the repaint,
     // the final score, or the game-over check.
@@ -2380,46 +2051,30 @@ function onPointerEnd(e: PointerEvent, slot: HTMLElement): void {
     clearAnimTimer = setTimeout(() => {
       clearAnimTimer = null;
       if (sessionAtClear !== playSessionId) return;
-      for (const cell of cells) {
-        cell.style.animationDelay = '';
-      }
       paintBoard();
       updateHud();
-      if (game.mode === 'puzzle' && (game.puzzleWon || game.gameOver)) showPuzzleEnd();
-      else if (result.gameOver && game.gameOver) showGameOver();
-      else resetHintTimer();
-    }, 420 + maxDelay);
-
-    try {
-      playClearSweeps(result.clears);
-      spawnClearSparks(
-        result.clears.cells,
-        result.clears.clearCount,
-        result.score.comboMultiplier,
-      );
-      const comboBits = confettiBitsForCombo(result.score.comboMultiplier);
-      if (comboBits > 0) spawnConfetti(comboBits);
-      sfx.clear(result.score.comboMultiplier, result.score.streak);
-      hapticClear(result.score.comboMultiplier);
-      if (result.score.comboMultiplier >= 2) sfx.whoosh();
-      flashBanners(result.score.comboMultiplier, result.score.streak, true, result.score.allClear);
-      celebrateDailyGoal(result.goalJustMet);
-      showScorePop(result.score.total, x, y);
-    } catch {
-      /* effects are cosmetic */
-    }
-  } else {
-    try {
-      syncBoardWeather(0, 0, false);
-      celebrateDailyGoal(result.goalJustMet);
-      showScorePop(result.score.total, x, y);
-    } catch {
-      /* effects are cosmetic */
-    }
-    if (game.mode === 'puzzle' && (game.puzzleWon || game.gameOver)) showPuzzleEnd();
-    else if (result.gameOver) showGameOver();
-    else resetHintTimer();
+      finishMove();
+    }, 420 + Math.max(...delays));
   }
+
+  try {
+    if (clearCount > 0) {
+      playClearSweeps(result.clears);
+      spawnClearSparks(clearedCells, clearCount, combo);
+      spawnConfetti(confettiBitsForCombo(combo));
+      sfx.clear(combo, streak);
+      hapticClear(combo);
+      if (combo >= 2) sfx.whoosh();
+      flashBanners(combo, streak, allClear);
+    } else {
+      syncBoardWeather(0, 0, false);
+    }
+    celebrateDailyGoal(result.goalJustMet);
+    showScorePop(total, e.clientX, e.clientY);
+  } catch {
+    /* effects are cosmetic */
+  }
+  if (clearCount === 0) finishMove();
 }
 
 async function openGithubRelease(url: string): Promise<void> {
@@ -2504,48 +2159,43 @@ async function promptUpdate(info: UpdateInfo): Promise<void> {
 /** Last version string reported by Capacitor App.getInfo(). */
 let nativeAppVersion: string | null = null;
 
-async function installedAppVersion(): Promise<string> {
-  if (Capacitor.isNativePlatform()) {
-    try {
-      const info = await App.getInfo();
-      const native = info.version?.trim();
-      if (native) {
-        nativeAppVersion = native;
-        return isNewerVersion(native, APP_VERSION) ? native : APP_VERSION;
-      }
-    } catch {
-      /* web bundle version is enough */
-    }
+/** Version of the installed APK. Null on the web, or if it cannot be read. */
+async function readNativeVersion(): Promise<string | null> {
+  if (!Capacitor.isNativePlatform()) return null;
+  try {
+    const native = (await App.getInfo()).version?.trim();
+    if (!native) return null;
+    nativeAppVersion = native;
+    return native;
+  } catch {
+    return null;
   }
-  return APP_VERSION;
+}
+
+async function installedAppVersion(): Promise<string> {
+  const native = await readNativeVersion();
+  return native && isNewerVersion(native, APP_VERSION) ? native : APP_VERSION;
 }
 
 /** Old process can survive an in-app APK install; only a fresh process loads new assets. */
 async function restartIfApkNewerThanBundle(): Promise<boolean> {
-  if (!Capacitor.isNativePlatform()) return false;
+  const native = await readNativeVersion();
+  if (!native || !isNewerVersion(native, APP_VERSION)) return false;
+  // Once per installed version. If the bundle is still older after that restart
+  // (a release whose version numbers disagree), keep running instead of closing
+  // the app every time it opens.
+  const RESTART_KEY = 'clearnine-restarted-for';
   try {
-    const info = await App.getInfo();
-    const native = info.version?.trim();
-    if (native) nativeAppVersion = native;
-    if (!native || !isNewerVersion(native, APP_VERSION)) return false;
-    // Once per installed version. If the bundle is still older after that restart
-    // (a release whose version numbers disagree), keep running instead of closing
-    // the app every time it opens.
-    const RESTART_KEY = 'clearnine-restarted-for';
-    try {
-      if (localStorage.getItem(RESTART_KEY) === native) return false;
-      localStorage.setItem(RESTART_KEY, native);
-    } catch {
-      return false;
-    }
-    showToast('Update installed — reopening');
-    window.setTimeout(() => {
-      void App.exitApp();
-    }, 350);
-    return true;
+    if (localStorage.getItem(RESTART_KEY) === native) return false;
+    localStorage.setItem(RESTART_KEY, native);
   } catch {
     return false;
   }
+  showToast('Update installed — reopening');
+  window.setTimeout(() => {
+    void App.exitApp();
+  }, 350);
+  return true;
 }
 
 async function runUpdateCheck(opts: {
@@ -2577,22 +2227,23 @@ async function runUpdateCheck(opts: {
   }
 }
 
-function handleHardwareBack(): void {
-  if (handleOverlayBack()) return;
-  const dest = backDestination(appView, appView === 'play' && game.mode === 'puzzle');
-  if (dest === 'puzzles') {
-    commitPuzzleSolve();
+/** Menu, Puzzles, or Back from the play screen. */
+function leavePlay(): void {
+  if (game.mode === 'puzzle') {
     showPuzzleList();
     return;
   }
-  if (dest === 'home') {
-    if (appView === 'play') finalizeGameOverIfNeeded();
-    showHome();
-    return;
-  }
-  if (Capacitor.isNativePlatform()) {
-    void App.exitApp();
-  }
+  finalizeGameOverIfNeeded();
+  showHome();
+}
+
+function handleHardwareBack(): void {
+  if (handleOverlayBack()) return;
+  const dest = backDestination(appView, game.mode === 'puzzle');
+  if (dest === 'exit') {
+    if (Capacitor.isNativePlatform()) void App.exitApp();
+  } else if (appView === 'play') leavePlay();
+  else showHome();
 }
 
 function bindHardwareBack(): void {
@@ -2624,7 +2275,7 @@ function boot(): void {
     if (document.visibilityState === 'visible' && appView === 'play') snapScore();
     if (document.visibilityState === 'hidden' && drag) {
       cancelDrag();
-      settleAfterCancelledDrag();
+      settleWithoutMove();
     }
   });
   // Safety net. A slot handles its own release first and clears `drag`; if a
@@ -2636,17 +2287,9 @@ function boot(): void {
     showHome();
     void (async () => {
       if (await restartIfApkNewerThanBundle()) return;
-      if (!profile.seenTutorial) {
-        showTutorial(() => {
-          profile.seenTutorial = true;
-          saveProfile(profile);
-          hapticTap();
-          sfx.nice();
-          void runUpdateCheck({ force: false });
-        });
-        return;
-      }
-      void runUpdateCheck({ force: false });
+      const checkQuietly = () => void runUpdateCheck({ force: false });
+      if (profile.seenTutorial) checkQuietly();
+      else showTips(checkQuietly);
     })();
   });
 }

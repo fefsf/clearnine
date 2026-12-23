@@ -76,7 +76,6 @@ describe('season skins and saved profiles', () => {
         expect(season.vars[key], `${season.id} ${key}`).toBeTruthy();
       }
       expect(season.glyphs.length).toBeGreaterThan(0);
-      expect(season.notes.length).toBeGreaterThan(0);
     }
   });
 

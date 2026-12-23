@@ -1,7 +1,28 @@
-/* Bundled so launch does not call fonts.googleapis.com.
+/* Bundled so launch does not call fonts.googleapis.com. Own rules instead of the
+   packages' CSS, which also ships a .woff copy of every file.
    Atkinson Hyperlegible ships 400 and 700; UI 600/800 synthesize from those.
    Fraunces is used at 700 (titles) and 800 (celebrate banner). */
-@import "@fontsource/atkinson-hyperlegible/latin-400.css";
-@import "@fontsource/atkinson-hyperlegible/latin-700.css";
-@import "@fontsource/fraunces/latin-700.css";
-@import "@fontsource/fraunces/latin-800.css";
+@font-face {
+  font-family: 'Atkinson Hyperlegible';
+  font-display: swap;
+  font-weight: 400;
+  src: url('@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-400-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Atkinson Hyperlegible';
+  font-display: swap;
+  font-weight: 700;
+  src: url('@fontsource/atkinson-hyperlegible/files/atkinson-hyperlegible-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Fraunces';
+  font-display: swap;
+  font-weight: 700;
+  src: url('@fontsource/fraunces/files/fraunces-latin-700-normal.woff2') format('woff2');
+}
+@font-face {
+  font-family: 'Fraunces';
+  font-display: swap;
+  font-weight: 800;
+  src: url('@fontsource/fraunces/files/fraunces-latin-800-normal.woff2') format('woff2');
+}

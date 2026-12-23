@@ -66,8 +66,18 @@ export type ScreenHandlers = {
   onShowTips: () => void;
 };
 
-function backButton(): string {
-  return `<button type="button" class="text-btn back-btn" id="btn-back">← Back to menu</button>`;
+/** A screen with a title and a way back to the menu. */
+function renderPanel(root: HTMLElement, h: ScreenHandlers, title: string, content: string): void {
+  root.innerHTML = `
+    <div class="screen panel-screen">
+      <header class="panel-head">
+        <button type="button" class="text-btn back-btn" id="btn-back">← Back to menu</button>
+      </header>
+      <h2 class="panel-title">${title}</h2>
+      ${content}
+    </div>
+  `;
+  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
 }
 
 function depthLabel(depth: DealDepth): string {
@@ -86,7 +96,7 @@ function modeLabel(mode: GameMode): string {
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-function htmlText(text: string): string {
+function escapeHtml(text: string): string {
   return text
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
@@ -188,11 +198,11 @@ export function renderHome(
       </div>
       <div class="home-content">
         <div class="home-hero">
-          <img class="home-logo" src="./clearnine-logo.png" alt="ClearNine" width="160" height="160" />
+          <img class="home-logo" src="./clearnine-logo.webp" alt="ClearNine" width="160" height="160" />
           <h1 class="home-title">ClearNine</h1>
           <div class="home-title-rule" aria-hidden="true"></div>
           <p class="home-sub">Simple. Calm. No ads.</p>
-          <p class="home-dayline" title="${htmlText(dayLine)}">${htmlText(dayLine)}</p>
+          <p class="home-dayline" title="${escapeHtml(dayLine)}">${escapeHtml(dayLine)}</p>
           ${seasonLine ? `<p class="home-season">${seasonLine}</p>` : ''}
           ${expertBadge}
         </div>
@@ -204,9 +214,9 @@ export function renderHome(
           <span class="menu-meta">${playLine} · Best: ${classicBest}</span>
         </button>
 
-        <button type="button" class="menu-btn" id="btn-daily" title="${htmlText(daily.meta)} · Best: ${dailyBest}">
+        <button type="button" class="menu-btn" id="btn-daily" title="${escapeHtml(daily.meta)} · Best: ${dailyBest}">
           <span class="menu-title">${expert ? 'Expert Daily' : 'Today’s Puzzle'}</span>
-          <span class="menu-meta">${htmlText(daily.meta)} · Best: ${dailyBest}</span>
+          <span class="menu-meta">${escapeHtml(daily.meta)} · Best: ${dailyBest}</span>
         </button>
 
         ${expertModes}
@@ -269,30 +279,22 @@ export function renderPuzzles(
           puzzle.parMoves != null ? `Par ${puzzle.parMoves}` : '',
           solved ? `✓ ${solved.moves}` : resumeId === puzzle.id ? 'In progress' : '',
         ].filter(Boolean);
-        return `<button type="button" class="menu-btn puzzle-card${solved ? ' solved' : ''}" data-puzzle="${htmlText(puzzle.id)}">
-          <span class="menu-title">${htmlText(puzzle.name)}</span>
-          <span class="menu-meta">${htmlText(bits.join(' · '))}</span>
+        return `<button type="button" class="menu-btn puzzle-card${solved ? ' solved' : ''}" data-puzzle="${escapeHtml(puzzle.id)}">
+          <span class="menu-title">${escapeHtml(puzzle.name)}</span>
+          <span class="menu-meta">${escapeHtml(bits.join(' · '))}</span>
         </button>`;
       })
       .join('');
     return `<section class="puzzle-pack">
-      <h3 class="puzzle-pack-title">${htmlText(pack.name)}</h3>
-      <p class="puzzle-pack-blurb">${htmlText(pack.blurb)}</p>
+      <h3 class="puzzle-pack-title">${escapeHtml(pack.name)}</h3>
+      <p class="puzzle-pack-blurb">${escapeHtml(pack.blurb)}</p>
       <div class="puzzle-grid">${cards}</div>
     </section>`;
   }).join('');
 
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">Puzzles</h2>
+  renderPanel(root, h, 'Puzzles', `
       <p class="panel-lead">Fixed boards. No timer.</p>
-      <div class="panel-body">${packs}</div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      <div class="panel-body">${packs}</div>`);
   root.querySelectorAll<HTMLButtonElement>('[data-puzzle]').forEach((button) => {
     button.addEventListener('click', () => {
       const id = button.dataset.puzzle;
@@ -312,12 +314,7 @@ export function backDestination(view: BackView, puzzlePlay: boolean): 'puzzles' 
 export function renderHowTo(root: HTMLElement, h: ScreenHandlers, expert = false): void {
   const weekMandate = getWeeklyMandate(weekKey());
   if (expert) {
-    root.innerHTML = `
-      <div class="screen panel-screen">
-        <header class="panel-head">
-          ${backButton()}
-        </header>
-        <h2 class="panel-title">Expert Mode</h2>
+    renderPanel(root, h, 'Expert Mode', `
         <p class="panel-lead">A full guide to the harder ClearNine.</p>
         <div class="panel-body howto-body">
           <section class="howto-section">
@@ -430,21 +427,13 @@ export function renderHowTo(root: HTMLElement, h: ScreenHandlers, expert = false
 
           <button type="button" class="primary-btn" id="btn-start-play">Start Expert Play</button>
           <button type="button" class="secondary-btn" id="btn-start-daily">Try Expert Daily</button>
-        </div>
-      </div>
-    `;
-    root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+        </div>`);
     root.querySelector('#btn-start-play')!.addEventListener('click', h.onClassic);
     root.querySelector('#btn-start-daily')!.addEventListener('click', h.onDaily);
     return;
   }
 
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">How to Play</h2>
+  renderPanel(root, h, 'How to Play', `
       <div class="panel-body howto-body">
         <ol class="howto-list">
           <li>
@@ -474,11 +463,12 @@ export function renderHowTo(root: HTMLElement, h: ScreenHandlers, expert = false
         </ol>
         <p class="howto-p howto-expert-hint">Want more challenge? Turn on <strong>Expert Mode</strong> in Settings for Hold, harder Daily, Weekly, and Endgame.</p>
         <button type="button" class="primary-btn" id="btn-start-play">Start playing</button>
-      </div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      </div>`);
   root.querySelector('#btn-start-play')!.addEventListener('click', h.onClassic);
+}
+
+function statCard(label: string, value: number | string): string {
+  return `<div class="stat-card"><span class="stat-label">${label}</span><span class="stat-num">${value}</span></div>`;
 }
 
 export function renderRecords(root: HTMLElement, profile: Profile, h: ScreenHandlers): void {
@@ -496,54 +486,46 @@ export function renderRecords(root: HTMLElement, profile: Profile, h: ScreenHand
       return `<li>
           <span class="rec-mode">${label}${tag}</span>
           <span class="rec-score">${Number(g.score) || 0} points</span>
-          <span class="rec-date">${htmlText(String(g.date))}</span>
+          <span class="rec-date">${escapeHtml(String(g.date))}</span>
         </li>`;
     })
     .join('');
 
   const expertStats = expert
     ? `
-          <div class="stat-card"><span class="stat-label">Expert Play best</span><span class="stat-num">${profile.bestClassicExpert}</span></div>
-          <div class="stat-card"><span class="stat-label">Expert Daily best</span><span class="stat-num">${getDailyBest(profile, today, true)}</span></div>
-          <div class="stat-card"><span class="stat-label">Weekly best</span><span class="stat-num">${getWeeklyBest(profile, week)}</span></div>
-          <div class="stat-card"><span class="stat-label">Endgame best</span><span class="stat-num">${profile.bestBlitz}</span></div>`
+          ${statCard('Expert Play best', profile.bestClassicExpert)}
+          ${statCard('Expert Daily best', getDailyBest(profile, today, true))}
+          ${statCard('Weekly best', getWeeklyBest(profile, week))}
+          ${statCard('Endgame best', profile.bestBlitz)}`
     : '';
 
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">My Scores</h2>
+  renderPanel(root, h, 'My Scores', `
       <div class="panel-body">
         <div class="stat-grid">
-          <div class="stat-card"><span class="stat-label">Best Play score</span><span class="stat-num">${profile.bestClassic}</span></div>
-          <div class="stat-card"><span class="stat-label">Best today</span><span class="stat-num">${getDailyBest(profile, today, false)}</span></div>
-          <div class="stat-card"><span class="stat-label">Days in a row</span><span class="stat-num">${streak}</span></div>
-          <div class="stat-card"><span class="stat-label">Games finished</span><span class="stat-num">${s.gamesPlayed}</span></div>
+          ${statCard('Best Play score', profile.bestClassic)}
+          ${statCard('Best today', getDailyBest(profile, today, false))}
+          ${statCard('Days in a row', streak)}
+          ${statCard('Games finished', s.gamesPlayed)}
           ${expertStats}
         </div>
         <h3 class="section-title">Lifetime</h3>
         <div class="stat-grid lifetime-grid">
-          <div class="stat-card"><span class="stat-label">Games played</span><span class="stat-num">${s.gamesPlayed}</span></div>
-          <div class="stat-card"><span class="stat-label">Pieces placed</span><span class="stat-num">${s.piecesPlaced}</span></div>
-          <div class="stat-card"><span class="stat-label">Lines cleared</span><span class="stat-num">${s.linesCleared}</span></div>
-          <div class="stat-card"><span class="stat-label">Cells cleared</span><span class="stat-num">${s.cellsCleared}</span></div>
-          <div class="stat-card"><span class="stat-label">Best combo</span><span class="stat-num">×${s.maxCombo}</span></div>
-          <div class="stat-card"><span class="stat-label">Best streak</span><span class="stat-num">${s.maxStreak}</span></div>
+          ${statCard('Games played', s.gamesPlayed)}
+          ${statCard('Pieces placed', s.piecesPlaced)}
+          ${statCard('Lines cleared', s.linesCleared)}
+          ${statCard('Cells cleared', s.cellsCleared)}
+          ${statCard('Best combo', `×${s.maxCombo}`)}
+          ${statCard('Best streak', s.maxStreak)}
           <div class="stat-card">
             <span class="stat-label">Daily streak</span>
             <span class="stat-num">${streak}</span>
             <span class="stat-note">Longest ${longest}</span>
           </div>
-          <div class="stat-card"><span class="stat-label">Daily finishes</span><span class="stat-num">${s.dailyDates.length}</span></div>
+          ${statCard('Daily finishes', s.dailyDates.length)}
         </div>
         <h3 class="section-title">Recent games</h3>
         <ul class="recent-list">${recent || '<li class="empty-note">No games yet — tap Play on the menu!</li>'}</ul>
-      </div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      </div>`);
 }
 
 function goalMeter(
@@ -577,19 +559,11 @@ export function renderGoals(root: HTMLElement, profile: Profile, h: ScreenHandle
       </li>`;
   }).join('');
 
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">Awards</h2>
+  renderPanel(root, h, 'Awards', `
       <p class="panel-lead">Little goals to unlock as you play.</p>
       <div class="panel-body">
         <ul class="goal-list">${items}</ul>
-      </div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      </div>`);
 }
 
 export function renderThemes(root: HTMLElement, profile: Profile, h: ScreenHandlers): void {
@@ -614,17 +588,9 @@ export function renderThemes(root: HTMLElement, profile: Profile, h: ScreenHandl
       </button>`;
   }).join('');
 
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">Colors</h2>
+  renderPanel(root, h, 'Colors', `
       <p class="panel-lead">Pick a look that is easy on your eyes.</p>
-      <div class="panel-body theme-grid">${seasonCard}${cards}</div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      <div class="panel-body theme-grid">${seasonCard}${cards}</div>`);
   root.querySelectorAll<HTMLButtonElement>('.theme-card:not([disabled])').forEach((btn) => {
     btn.addEventListener('click', () => {
       if (btn.dataset.season) h.onSelectSeason();
@@ -633,51 +599,29 @@ export function renderThemes(root: HTMLElement, profile: Profile, h: ScreenHandl
   });
 }
 
+function settingsRow(id: string, title: string, value: string, valueId = '', className = ''): string {
+  return `<button type="button" class="menu-btn settings-row ${className}" id="${id}">
+      <span class="menu-title">${title}</span>
+      <span class="menu-meta"${valueId && ` id="${valueId}"`}>${value}</span>
+    </button>`;
+}
+
 export function renderSettings(root: HTMLElement, profile: Profile, h: ScreenHandlers): void {
   const features = EXPERT_FEATURE_LINES.map((line) => `<li>${line}</li>`).join('');
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">Settings</h2>
+  renderPanel(root, h, 'Settings', `
       <p class="panel-lead">Tune sound, feel, and challenge.</p>
       <div class="panel-body settings-list">
-        <button type="button" class="menu-btn settings-row" id="btn-toggle-sound">
-          <span class="menu-title">Sound</span>
-          <span class="menu-meta" id="sound-state">${profile.mute ? 'Off' : 'On'}</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-toggle-haptics">
-          <span class="menu-title">Vibration</span>
-          <span class="menu-meta" id="haptics-state">${profile.haptics ? 'On' : 'Off'}</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-open-themes">
-          <span class="menu-title">Colors</span>
-          <span class="menu-meta">Change theme</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-toggle-seasonal">
-          <span class="menu-title">Seasonal colors</span>
-          <span class="menu-meta" id="seasonal-state">${profile.seasonal === 'off' ? 'Off' : 'On'}</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-toggle-blocks">
-          <span class="menu-title">Block colors</span>
-          <span class="menu-meta" id="blocks-state">${profile.blockStyle === 'varied' ? 'Varied' : 'Single'}</span>
-        </button>
-        <button type="button" class="menu-btn settings-row expert-toggle ${profile.expertMode ? 'expert-on' : ''}" id="btn-toggle-expert">
-          <span class="menu-title">Expert Mode</span>
-          <span class="menu-meta" id="expert-state">${profile.expertMode ? 'On' : 'Off'}</span>
-        </button>
+        ${settingsRow('btn-toggle-sound', 'Sound', profile.mute ? 'Off' : 'On', 'sound-state')}
+        ${settingsRow('btn-toggle-haptics', 'Vibration', profile.haptics ? 'On' : 'Off', 'haptics-state')}
+        ${settingsRow('btn-open-themes', 'Colors', 'Change theme')}
+        ${settingsRow('btn-toggle-seasonal', 'Seasonal colors', profile.seasonal === 'off' ? 'Off' : 'On', 'seasonal-state')}
+        ${settingsRow('btn-toggle-blocks', 'Block colors', profile.blockStyle === 'varied' ? 'Varied' : 'Single', 'blocks-state')}
+        ${settingsRow('btn-toggle-expert', 'Expert Mode', profile.expertMode ? 'On' : 'Off', 'expert-state', profile.expertMode ? 'expert-toggle expert-on' : 'expert-toggle')}
         ${
           profile.expertMode
             ? `<p class="expert-note">Included with Expert</p>`
-            : `<button type="button" class="menu-btn settings-row" id="btn-toggle-hold">
-          <span class="menu-title">Hold slot</span>
-          <span class="menu-meta" id="hold-state">${profile.holdOption ? 'On' : 'Off'}</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-cycle-depth">
-          <span class="menu-title">Piece difficulty</span>
-          <span class="menu-meta" id="depth-state">${depthLabel(profile.dealDepth)}</span>
-        </button>`
+            : `${settingsRow('btn-toggle-hold', 'Hold slot', profile.holdOption ? 'On' : 'Off', 'hold-state')}
+        ${settingsRow('btn-cycle-depth', 'Piece difficulty', depthLabel(profile.dealDepth), 'depth-state')}`
         }
         <p class="expert-blurb">Harder puzzles, a Hold slot, and extra modes. Off returns the calm game.</p>
         <details class="expert-details">
@@ -685,18 +629,9 @@ export function renderSettings(root: HTMLElement, profile: Profile, h: ScreenHan
           <ul class="expert-feature-list">${features}</ul>
           <p class="expert-note">Turn Expert Mode off anytime — Play and Daily go back to the original calm rules.</p>
         </details>
-        <button type="button" class="menu-btn settings-row" id="btn-check-update">
-          <span class="menu-title">Check for updates</span>
-          <span class="menu-meta">GitHub releases</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-show-tips">
-          <span class="menu-title">Show tips again</span>
-          <span class="menu-meta">How to play</span>
-        </button>
-        <button type="button" class="menu-btn settings-row ${profile.leaderboardOn ? 'expert-on' : ''}" id="btn-toggle-board">
-          <span class="menu-title">Join the Leaderboard</span>
-          <span class="menu-meta" id="board-state">${profile.leaderboardOn ? 'On' : 'Off'}</span>
-        </button>
+        ${settingsRow('btn-check-update', 'Check for updates', 'GitHub releases')}
+        ${settingsRow('btn-show-tips', 'Show tips again', 'How to play')}
+        ${settingsRow('btn-toggle-board', 'Join the Leaderboard', profile.leaderboardOn ? 'On' : 'Off', 'board-state', profile.leaderboardOn ? 'expert-on' : '')}
         <label class="settings-name">
           <span class="settings-name-label">Leaderboard name</span>
           <input type="text" id="board-name" maxlength="20" autocomplete="nickname" spellcheck="false"
@@ -705,20 +640,11 @@ export function renderSettings(root: HTMLElement, profile: Profile, h: ScreenHan
         </label>
         <p class="settings-name-hint">Optional. Play stays on your phone. The leaderboard only gets a name and score if this is On.</p>
         <p class="settings-backup-label">Backup</p>
-        <button type="button" class="menu-btn settings-row" id="btn-export-backup">
-          <span class="menu-title">Export progress</span>
-          <span class="menu-meta">Save a copy</span>
-        </button>
-        <button type="button" class="menu-btn settings-row" id="btn-import-backup">
-          <span class="menu-title">Import progress</span>
-          <span class="menu-meta">Restore a copy</span>
-        </button>
+        ${settingsRow('btn-export-backup', 'Export progress', 'Save a copy')}
+        ${settingsRow('btn-import-backup', 'Import progress', 'Restore a copy')}
         <p class="settings-name-hint">A copy stays on this device. Nothing is uploaded.</p>
         <p class="settings-version">ClearNine v${APP_VERSION}</p>
-      </div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      </div>`);
   root.querySelector('#btn-toggle-sound')!.addEventListener('click', () => {
     h.onToggleMute();
     const sound = root.querySelector('#sound-state');
@@ -729,22 +655,12 @@ export function renderSettings(root: HTMLElement, profile: Profile, h: ScreenHan
     const hap = root.querySelector('#haptics-state');
     if (hap) hap.textContent = profile.haptics ? 'On' : 'Off';
   });
-  root.querySelector('#btn-toggle-expert')!.addEventListener('click', () => {
-    h.onToggleExpert();
-  });
-  root.querySelector('#btn-toggle-hold')?.addEventListener('click', () => {
-    h.onToggleHoldOption();
-  });
-  root.querySelector('#btn-cycle-depth')?.addEventListener('click', () => {
-    h.onCycleDealDepth();
-  });
+  root.querySelector('#btn-toggle-expert')!.addEventListener('click', h.onToggleExpert);
+  root.querySelector('#btn-toggle-hold')?.addEventListener('click', h.onToggleHoldOption);
+  root.querySelector('#btn-cycle-depth')?.addEventListener('click', h.onCycleDealDepth);
   root.querySelector('#btn-open-themes')!.addEventListener('click', h.onThemes);
-  root.querySelector('#btn-toggle-seasonal')!.addEventListener('click', () => {
-    h.onToggleSeasonal();
-  });
-  root.querySelector('#btn-toggle-blocks')!.addEventListener('click', () => {
-    h.onToggleBlockStyle();
-  });
+  root.querySelector('#btn-toggle-seasonal')!.addEventListener('click', h.onToggleSeasonal);
+  root.querySelector('#btn-toggle-blocks')!.addEventListener('click', h.onToggleBlockStyle);
   root.querySelector('#btn-check-update')!.addEventListener('click', h.onCheckUpdate);
   root.querySelector('#btn-show-tips')!.addEventListener('click', h.onShowTips);
   root.querySelector('#btn-toggle-board')!.addEventListener('click', () => {
@@ -758,12 +674,8 @@ export function renderSettings(root: HTMLElement, profile: Profile, h: ScreenHan
   nameInput?.addEventListener('change', () => {
     h.onSaveLeaderboardName(nameInput.value);
   });
-  root.querySelector('#btn-export-backup')!.addEventListener('click', () => {
-    void exportProgress();
-  });
-  root.querySelector('#btn-import-backup')!.addEventListener('click', () => {
-    openImportDialog();
-  });
+  root.querySelector('#btn-export-backup')!.addEventListener('click', () => void exportProgress());
+  root.querySelector('#btn-import-backup')!.addEventListener('click', openImportDialog);
 }
 
 const BOARD_TABS: { id: BoardTab; label: string }[] = [
@@ -813,45 +725,53 @@ export function renderBoard(
     ? `Playing as ${profile.leaderboardName || '—'} · scores post when a game ends`
     : 'Off — turn on Join the Leaderboard in Settings';
 
-  root.innerHTML = `
-    <div class="screen panel-screen">
-      <header class="panel-head">
-        ${backButton()}
-      </header>
-      <h2 class="panel-title">Leaderboard</h2>
+  renderPanel(root, h, 'Leaderboard', `
       <p class="panel-lead">${escapeHtml(joined)}</p>
       <div class="board-tabs">${tabs}</div>
-      <div class="panel-body">${body}</div>
-    </div>
-  `;
-  root.querySelector('#btn-back')!.addEventListener('click', h.onBackHome);
+      <div class="panel-body">${body}</div>`);
   root.querySelectorAll<HTMLButtonElement>('.board-tab').forEach((btn) => {
     btn.addEventListener('click', () => state.onTab(btn.dataset.tab as BoardTab));
   });
 }
 
+/** Put a dialog over the screen. A `data-back` button in it also answers Android Back. */
+function openDialog(className: string, html: string): HTMLElement {
+  const wrap = document.createElement('div');
+  wrap.className = `overlay show ${className}`;
+  wrap.innerHTML = html;
+  document.body.appendChild(wrap);
+  return wrap;
+}
+
+/** Ask with a dialog and answer with the `data-choice` of the button tapped. */
+function askChoice<T extends string>(html: string): Promise<T> {
+  return new Promise((resolve) => {
+    const wrap = openDialog('confirm-overlay', html);
+    wrap.querySelectorAll<HTMLElement>('[data-choice]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        wrap.remove();
+        resolve(btn.dataset.choice as T);
+      });
+    });
+  });
+}
+
 /** Shown once, the first time Hold is on the board. */
 export function showHoldCoach(onDone: () => void): void {
-  const wrap = document.createElement('div');
-  wrap.className = 'overlay show tutorial-overlay';
-  wrap.innerHTML = `
+  const wrap = openDialog('tutorial-overlay', `
     <div class="dialog tutorial-dialog" role="dialog" aria-modal="true">
       <h2>Hold</h2>
       <p>Tap a tray piece, then tap Hold to park it. Drag the parked piece onto the board when you want it.</p>
       <button type="button" class="primary-btn" id="hold-coach-ok" data-back>Got it</button>
-    </div>`;
-  document.body.appendChild(wrap);
-  const done = () => {
+    </div>`);
+  wrap.querySelector('#hold-coach-ok')!.addEventListener('click', () => {
     wrap.remove();
     onDone();
-  };
-  wrap.querySelector('#hold-coach-ok')!.addEventListener('click', done);
+  });
 }
 
 export function showTutorial(onDone: () => void): void {
-  const wrap = document.createElement('div');
-  wrap.className = 'overlay show tutorial-overlay';
-  wrap.innerHTML = `
+  const wrap = openDialog('tutorial-overlay', `
     <div class="dialog tutorial-dialog" role="dialog" aria-modal="true">
       <h2>Welcome to ClearNine</h2>
       <ol class="tutorial-steps">
@@ -860,8 +780,7 @@ export function showTutorial(onDone: () => void): void {
         <li><strong>Relax</strong> — no timer, no ads. Just play.</li>
       </ol>
       <button type="button" class="primary-btn" id="tutorial-go" data-back>Got it — let’s play</button>
-    </div>`;
-  document.body.appendChild(wrap);
+    </div>`);
   wrap.querySelector('#tutorial-go')!.addEventListener('click', () => {
     wrap.classList.remove('show');
     setTimeout(() => {
@@ -875,7 +794,7 @@ export function showSplash(onDone: () => void): void {
   const el = document.createElement('div');
   el.className = 'splash';
   el.innerHTML = `
-    <img class="splash-logo" src="./clearnine-logo.png" alt="" width="120" height="120" />
+    <img class="splash-logo" src="./clearnine-logo.webp" alt="" width="120" height="120" />
     <div class="splash-title">ClearNine</div>
     <div class="splash-sub">Simple. Calm. No ads.</div>`;
   document.body.appendChild(el);
@@ -885,8 +804,8 @@ export function showSplash(onDone: () => void): void {
     setTimeout(() => {
       el.remove();
       onDone();
-    }, 320);
-  }, 900);
+    }, 200);
+  }, 350);
 }
 
 let transitionGen = 0;
@@ -930,89 +849,51 @@ export function showToast(message: string): void {
 }
 
 /** Large Yes / No dialog (replaces browser confirm). */
-export function askConfirm(message: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const wrap = document.createElement('div');
-    wrap.className = 'overlay show confirm-overlay';
-    wrap.innerHTML = `
-      <div class="dialog" role="alertdialog" aria-modal="true">
-        <h2>Please confirm</h2>
-        <p class="confirm-msg">${escapeHtml(message)}</p>
-        <button type="button" class="primary-btn" id="confirm-yes">Yes</button>
-        <button type="button" class="secondary-btn" id="confirm-no" data-back>No, go back</button>
-      </div>`;
-    document.body.appendChild(wrap);
-    const done = (v: boolean) => {
-      wrap.remove();
-      resolve(v);
-    };
-    wrap.querySelector('#confirm-yes')!.addEventListener('click', () => done(true));
-    wrap.querySelector('#confirm-no')!.addEventListener('click', () => done(false));
-  });
+export async function askConfirm(message: string): Promise<boolean> {
+  const choice = await askChoice<'yes' | 'no'>(`
+    <div class="dialog" role="alertdialog" aria-modal="true">
+      <h2>Please confirm</h2>
+      <p class="confirm-msg">${escapeHtml(message)}</p>
+      <button type="button" class="primary-btn" id="confirm-yes" data-choice="yes">Yes</button>
+      <button type="button" class="secondary-btn" id="confirm-no" data-choice="no" data-back>No, go back</button>
+    </div>`);
+  return choice === 'yes';
 }
-
-export type ResumeChoice = 'continue' | 'new' | 'cancel';
 
 /** A saved game exists for this mode: pick it up, or close it out and start again. */
-export function askResume(opts: { label: string; score: number }): Promise<ResumeChoice> {
-  return new Promise((resolve) => {
-    const wrap = document.createElement('div');
-    wrap.className = 'overlay show confirm-overlay';
-    wrap.innerHTML = `
-      <div class="dialog" role="alertdialog" aria-modal="true">
-        <h2>${escapeHtml(opts.label)}</h2>
-        <p class="confirm-msg">You have a game in progress with ${Number(opts.score) || 0} points.</p>
-        <button type="button" class="primary-btn" id="resume-continue">Continue that game</button>
-        <button type="button" class="secondary-btn" id="resume-new">Start a new one</button>
-        <p class="confirm-msg">Starting new saves that score and ends the old game.</p>
-        <button type="button" class="secondary-btn" id="resume-cancel" data-back>Go back</button>
-      </div>`;
-    document.body.appendChild(wrap);
-    const done = (v: ResumeChoice) => {
-      wrap.remove();
-      resolve(v);
-    };
-    wrap.querySelector('#resume-continue')!.addEventListener('click', () => done('continue'));
-    wrap.querySelector('#resume-new')!.addEventListener('click', () => done('new'));
-    wrap.querySelector('#resume-cancel')!.addEventListener('click', () => done('cancel'));
-  });
+export function askResume(opts: {
+  label: string;
+  score: number;
+}): Promise<'continue' | 'new' | 'cancel'> {
+  return askChoice(`
+    <div class="dialog" role="alertdialog" aria-modal="true">
+      <h2>${escapeHtml(opts.label)}</h2>
+      <p class="confirm-msg">You have a game in progress with ${Number(opts.score) || 0} points.</p>
+      <button type="button" class="primary-btn" id="resume-continue" data-choice="continue">Continue that game</button>
+      <button type="button" class="secondary-btn" id="resume-new" data-choice="new">Start a new one</button>
+      <p class="confirm-msg">Starting new saves that score and ends the old game.</p>
+      <button type="button" class="secondary-btn" id="resume-cancel" data-choice="cancel" data-back>Go back</button>
+    </div>`);
 }
-
-export type UpdateDialogChoice = 'download' | 'github' | 'later' | 'skip';
 
 export function askUpdateAvailable(opts: {
   version: string;
   notes?: string;
-}): Promise<UpdateDialogChoice> {
-  return new Promise((resolve) => {
-    const how =
-      `<p class="confirm-msg">Download APK installs from inside ClearNine. Open GitHub uses the release page in your browser — use that if a download ever stalls.</p>`;
-    const note = opts.notes
-      ? `<p class="confirm-msg update-notes">${escapeHtml(opts.notes.slice(0, 280))}${opts.notes.length > 280 ? '…' : ''}</p>`
-      : '';
-    const wrap = document.createElement('div');
-    wrap.className = 'overlay show confirm-overlay';
-    wrap.innerHTML = `
-      <div class="dialog" role="alertdialog" aria-modal="true">
-        <h2>Update available</h2>
-        <p class="confirm-msg"><strong>ClearNine v${escapeHtml(opts.version)}</strong> is out (you have v${APP_VERSION}).</p>
-        ${note}
-        ${how}
-        <button type="button" class="primary-btn" id="update-download">Download APK</button>
-        <button type="button" class="secondary-btn" id="update-github">Open GitHub</button>
-        <button type="button" class="secondary-btn" id="update-later" data-back>Remind me later</button>
-        <button type="button" class="secondary-btn" id="update-skip">Skip this version</button>
-      </div>`;
-    document.body.appendChild(wrap);
-    const done = (v: UpdateDialogChoice) => {
-      wrap.remove();
-      resolve(v);
-    };
-    wrap.querySelector('#update-download')!.addEventListener('click', () => done('download'));
-    wrap.querySelector('#update-github')!.addEventListener('click', () => done('github'));
-    wrap.querySelector('#update-later')!.addEventListener('click', () => done('later'));
-    wrap.querySelector('#update-skip')!.addEventListener('click', () => done('skip'));
-  });
+}): Promise<'download' | 'github' | 'later' | 'skip'> {
+  const note = opts.notes
+    ? `<p class="confirm-msg update-notes">${escapeHtml(opts.notes.slice(0, 280))}${opts.notes.length > 280 ? '…' : ''}</p>`
+    : '';
+  return askChoice(`
+    <div class="dialog" role="alertdialog" aria-modal="true">
+      <h2>Update available</h2>
+      <p class="confirm-msg"><strong>ClearNine v${escapeHtml(opts.version)}</strong> is out (you have v${APP_VERSION}).</p>
+      ${note}
+      <p class="confirm-msg">Download APK installs from inside ClearNine. Open GitHub uses the release page in your browser — use that if a download ever stalls.</p>
+      <button type="button" class="primary-btn" id="update-download" data-choice="download">Download APK</button>
+      <button type="button" class="secondary-btn" id="update-github" data-choice="github">Open GitHub</button>
+      <button type="button" class="secondary-btn" id="update-later" data-choice="later" data-back>Remind me later</button>
+      <button type="button" class="secondary-btn" id="update-skip" data-choice="skip">Skip this version</button>
+    </div>`);
 }
 
 export type UpdateDownloadProgressUi = {
@@ -1024,17 +905,14 @@ export function showUpdateDownloadProgress(opts: {
   onOpenGithub: () => void;
   onBack?: () => void;
 }): UpdateDownloadProgressUi {
-  const wrap = document.createElement('div');
-  wrap.className = 'overlay show confirm-overlay';
-  wrap.setAttribute('data-back-listen', '');
-  wrap.innerHTML = `
+  const wrap = openDialog('confirm-overlay', `
     <div class="dialog" role="alertdialog" aria-modal="true">
       <h2>Downloading update</h2>
       <p class="confirm-msg" id="update-dl-status">Starting…</p>
       <div class="update-dl-bar" aria-hidden="true"><div class="update-dl-bar-fill" id="update-dl-fill"></div></div>
       <button type="button" class="secondary-btn" id="update-dl-github">Open GitHub instead</button>
-    </div>`;
-  document.body.appendChild(wrap);
+    </div>`);
+  wrap.setAttribute('data-back-listen', '');
   const status = wrap.querySelector('#update-dl-status') as HTMLParagraphElement;
   const fill = wrap.querySelector('#update-dl-fill') as HTMLDivElement;
   wrap.querySelector('#update-dl-github')!.addEventListener('click', () => opts.onOpenGithub());
@@ -1080,14 +958,6 @@ function formatMb(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, '&amp;')
-    .replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;')
-    .replace(/"/g, '&quot;');
-}
-
 function closeBackupDialogs(): void {
   document.querySelectorAll('.backup-overlay').forEach((el) => el.remove());
 }
@@ -1128,17 +998,14 @@ async function shareBackupFile(text: string): Promise<'shared' | 'cancelled' | '
 
 function showBackupCopyDialog(text: string): void {
   closeBackupDialogs();
-  const wrap = document.createElement('div');
-  wrap.className = 'overlay show confirm-overlay backup-overlay';
-  wrap.innerHTML = `
+  const wrap = openDialog('confirm-overlay backup-overlay', `
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="backup-copy-title">
       <h2 id="backup-copy-title">Copy your backup</h2>
       <p class="confirm-msg">Press and hold the text to copy it.</p>
       <textarea class="backup-text" id="backup-copy-text" readonly spellcheck="false" aria-label="Backup text"></textarea>
       <button type="button" class="primary-btn" id="backup-copy-btn">Copy</button>
       <button type="button" class="secondary-btn" id="backup-copy-close" data-back>Close</button>
-    </div>`;
-  document.body.appendChild(wrap);
+    </div>`);
   const area = wrap.querySelector<HTMLTextAreaElement>('#backup-copy-text')!;
   area.value = text;
   const close = () => wrap.remove();
@@ -1196,9 +1063,7 @@ async function importFromFile(file: File, close: () => void): Promise<void> {
 
 function openImportDialog(): void {
   closeBackupDialogs();
-  const wrap = document.createElement('div');
-  wrap.className = 'overlay show confirm-overlay backup-overlay';
-  wrap.innerHTML = `
+  const wrap = openDialog('confirm-overlay backup-overlay', `
     <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="backup-import-title">
       <h2 id="backup-import-title">Import progress</h2>
       <p class="confirm-msg">Choose a file, or paste the backup text.</p>
@@ -1207,8 +1072,7 @@ function openImportDialog(): void {
       <textarea class="backup-text" id="backup-paste" spellcheck="false" autocapitalize="off" autocomplete="off" placeholder="Paste backup here" aria-label="Pasted backup"></textarea>
       <button type="button" class="primary-btn" id="backup-restore">Restore</button>
       <button type="button" class="secondary-btn" id="backup-cancel" data-back>Cancel</button>
-    </div>`;
-  document.body.appendChild(wrap);
+    </div>`);
   const close = () => wrap.remove();
   wrap.querySelector('#backup-cancel')!.addEventListener('click', close);
   const input = wrap.querySelector<HTMLInputElement>('#backup-file')!;

@@ -1920,8 +1920,10 @@ body:has(#app.play-layout) .toast {
   opacity: 1;
 }
 
+/* showSplash in screens.ts removes the splash 200 ms after this starts. */
 .splash.hide {
   opacity: 0;
+  transition-duration: 0.2s;
 }
 
 .splash-logo {
@@ -1929,7 +1931,7 @@ body:has(#app.play-layout) .toast {
   height: 120px;
   border-radius: 28px;
   box-shadow: 0 14px 32px rgba(0, 0, 0, 0.18);
-  animation: splash-pop 0.55s ease-out;
+  animation: splash-pop 0.35s ease-out;
 }
 
 .splash-title {

@@ -252,8 +252,6 @@ export const THEMES: ThemeDef[] = [
   },
 ];
 
-export type SeasonFx = 'bats' | 'snow' | 'leaves' | 'hearts' | 'petals' | 'sun' | 'confetti';
-
 export type SeasonDef = {
   id: string;
   name: string;
@@ -261,10 +259,7 @@ export type SeasonDef = {
   start: [number, number];
   end: [number, number];
   vars: Record<string, string>;
-  fx: SeasonFx;
   glyphs: string[];
-  /** Short quiet sting, played once. Frequencies in Hz. */
-  notes: number[];
 };
 
 type SeasonSkin = {
@@ -311,9 +306,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'Halloween',
     start: [10, 15],
     end: [11, 1],
-    fx: 'bats',
     glyphs: ['🦇', '🎃'],
-    notes: [392, 466.16, 349.23],
     vars: seasonVars({
       bgTop: '#2a160c',
       bgBot: '#12080c',
@@ -336,9 +329,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'Thanksgiving',
     start: [11, 20],
     end: [11, 30],
-    fx: 'leaves',
     glyphs: ['🍁', '🍂'],
-    notes: [349.23, 440, 523.25],
     vars: seasonVars({
       bgTop: '#3a2412',
       bgBot: '#241408',
@@ -361,9 +352,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'Christmas',
     start: [12, 1],
     end: [12, 26],
-    fx: 'snow',
     glyphs: ['❄', '✦'],
-    notes: [523.25, 659.25, 783.99],
     vars: seasonVars({
       bgTop: '#123024',
       bgBot: '#0a1c14',
@@ -386,9 +375,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'New Year',
     start: [12, 27],
     end: [1, 6],
-    fx: 'confetti',
     glyphs: ['✦', '✨'],
-    notes: [523.25, 659.25, 783.99, 1046.5],
     vars: seasonVars({
       bgTop: '#16182e',
       bgBot: '#0c1020',
@@ -411,9 +398,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'Valentine',
     start: [2, 7],
     end: [2, 16],
-    fx: 'hearts',
     glyphs: ['♥', '❤'],
-    notes: [523.25, 659.25, 698.46],
     vars: seasonVars({
       bgTop: '#3a1824',
       bgBot: '#240e18',
@@ -436,9 +421,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'Spring',
     start: [3, 20],
     end: [5, 31],
-    fx: 'petals',
     glyphs: ['✿', '🌸'],
-    notes: [523.25, 659.25, 783.99],
     vars: seasonVars({
       bgTop: '#163228',
       bgBot: '#0e2218',
@@ -461,9 +444,7 @@ export const SEASONS: SeasonDef[] = [
     name: 'Summer',
     start: [6, 1],
     end: [8, 31],
-    fx: 'sun',
     glyphs: ['☀', '✶'],
-    notes: [587.33, 739.99, 880],
     vars: seasonVars({
       bgTop: '#123044',
       bgBot: '#0c2030',

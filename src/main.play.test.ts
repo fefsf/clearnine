@@ -3,6 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 /** Boots the real app on seeded saves and plays the last moves of a run. */
 
+/** Stands in for the Android side: the installed version, Back, and closing the app. */
+const phone = vi.hoisted(() => ({ version: '', exits: 0, back: (): void => {} }));
+vi.mock('@capacitor/app', () => ({
+  App: {
+    getInfo: async () => ({ version: phone.version }),
+    exitApp: async () => void (phone.exits += 1),
+    addListener: async (name: string, fn: () => void) => {
+      if (name === 'backButton') phone.back = fn;
+      return { remove: async () => {} };
+    },
+  },
+}));
+
 const dot = { id: 'dot', cells: [{ r: 0, c: 0 }], weight: 6 };
 const square3 = {
   id: 'sq3',
@@ -54,7 +67,11 @@ const proto = Element.prototype as unknown as {
 const realRect = proto.getBoundingClientRect;
 const realCapture = proto.setPointerCapture;
 
-async function boot(profile: Record<string, unknown>, saves: Record<string, unknown>): Promise<void> {
+async function boot(
+  profile: Record<string, unknown>,
+  saves: Record<string, unknown>,
+  wait = 2500,
+): Promise<void> {
   vi.resetModules();
   document.body.innerHTML = '<div id="app"></div>';
   localStorage.clear();
@@ -79,7 +96,7 @@ async function boot(profile: Record<string, unknown>, saves: Record<string, unkn
     real(message);
   });
   await import('./main');
-  await vi.advanceTimersByTimeAsync(2500);
+  await vi.advanceTimersByTimeAsync(wait);
 }
 
 async function click(selector: string, wait = 600): Promise<void> {
@@ -174,6 +191,49 @@ describe('continuing a run after the Hold setting changed', () => {
   });
 });
 
+describe('opening the app', () => {
+  it('shows the menu within a second', async () => {
+    await boot({}, {}, 800);
+    expect(document.querySelector('.splash')).toBeNull();
+    expect(document.querySelector('#btn-classic')).not.toBeNull();
+  });
+});
+
+describe('the play screen', () => {
+  it('forgets a selected tray piece when the player leaves', async () => {
+    await boot({ holdOption: true }, { 'clearnine-save-classic': save({ holdOption: true, score: 50 }) });
+    await click('#btn-continue');
+    const first = document.querySelector<HTMLElement>('#tray .tray-slot[data-index="0"]')!;
+    for (const type of ['pointerdown', 'pointerup']) {
+      first.dispatchEvent(new PointerEvent(type, { pointerId: 1, clientX: 10, clientY: 600, bubbles: true }));
+    }
+    expect(document.querySelectorAll('.hold-selected')).toHaveLength(1);
+    await click('#home-btn');
+    await click('#btn-continue');
+    expect(document.querySelectorAll('.hold-selected')).toHaveLength(0);
+    expect(text('.hold-label')).toBe('Hold');
+  });
+
+  it('keeps the compact layout on a short screen however often it is resized', async () => {
+    const app = () => document.querySelector('#app')!;
+    // The compact layout frees 30px, which on its own would look roomy enough to undo it.
+    const height = vi
+      .spyOn(HTMLElement.prototype, 'clientHeight', 'get')
+      .mockImplementation(() => (app().classList.contains('play-compact') ? 230 : 200));
+    const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(340);
+    await boot({ holdOption: true }, {});
+    await click('#btn-classic');
+    for (let i = 0; i < 3; i++) {
+      expect(app().classList.contains('play-compact')).toBe(true);
+      expect(document.querySelector<HTMLElement>('#board')!.style.width).toBe('230px');
+      window.dispatchEvent(new Event('resize'));
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    height.mockRestore();
+    width.mockRestore();
+  });
+});
+
 describe('personal best messages', () => {
   it('says so at game over while an undo is still left', async () => {
     await boot({ bestClassic: 5000 }, { 'clearnine-save-classic': save({ ...lastMove, score: 6000 }) });
@@ -234,6 +294,96 @@ describe('personal best messages', () => {
     await drop(0, 4, 4);
     expect(stored<{ score: number }>('clearnine-save-classic').score).toBe(501);
     expect(shown).not.toContain('You beat your best score!');
+  });
+});
+
+describe('puzzles', () => {
+  type Solved = { puzzlesSolved: Record<string, { moves: number }> };
+  const solved = () => stored<Solved>('clearnine-profile').puzzlesSolved.w1;
+
+  /** First Spark: one dot at the end of the top row clears it. */
+  async function openFirstPuzzle(profile: Record<string, unknown> = {}): Promise<void> {
+    await boot(profile, {});
+    await click('#btn-puzzles');
+    await click('[data-puzzle="w1"]');
+  }
+
+  it('records a win, and Undo takes it back', async () => {
+    await openFirstPuzzle();
+    await drop(0, 0, 8);
+    expect(text('#over-title')).toBe('Puzzle complete');
+    expect(solved()).toEqual({ moves: 1 });
+    await click('#over-undo-btn');
+    expect(overlayOpen()).toBe(false);
+    expect(solved()).toBeUndefined();
+    await drop(0, 0, 8);
+    expect(solved()).toEqual({ moves: 1 });
+  });
+
+  it('Undo puts back an earlier solve instead of erasing it', async () => {
+    await openFirstPuzzle({ puzzlesSolved: { w1: { moves: 3 } } });
+    await drop(0, 0, 8);
+    expect(solved()).toEqual({ moves: 1 });
+    await click('#over-undo-btn');
+    expect(solved()).toEqual({ moves: 3 });
+  });
+
+  it('Back returns to the list, and the puzzle is kept in progress', async () => {
+    await openFirstPuzzle();
+    await drop(0, 4, 4);
+    phone.back();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(text('.panel-title')).toBe('Puzzles');
+    expect(text('[data-puzzle="w1"]')).toContain('In progress');
+    phone.back();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(document.querySelector('#btn-classic')).not.toBeNull();
+  });
+
+  it('goes on to the next puzzle after a win', async () => {
+    await openFirstPuzzle();
+    await drop(0, 0, 8);
+    await click('#again-btn');
+    expect(overlayOpen()).toBe(false);
+    expect(text('#mode-badge')).toContain('Little Domino');
+  });
+});
+
+describe('Android', () => {
+  it('Back from play keeps the run, and Back from the menu closes the app', async () => {
+    await boot({}, { 'clearnine-save-classic': save({ score: 50 }) });
+    await click('#btn-continue');
+    await drop(0, 4, 4);
+    phone.back();
+    await vi.advanceTimersByTimeAsync(600);
+    expect(text('#btn-continue')).toContain('51 points');
+    const { Capacitor } = await import('@capacitor/core');
+    vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+    phone.exits = 0;
+    phone.back();
+    expect(phone.exits).toBe(1);
+  });
+
+  it('restarts once when a newer APK was installed under it', async () => {
+    const start = async (): Promise<void> => {
+      vi.resetModules();
+      const { Capacitor } = await import('@capacitor/core');
+      vi.spyOn(Capacitor, 'isNativePlatform').mockReturnValue(true);
+      document.body.innerHTML = '<div id="app"></div>';
+      await import('./main');
+      await vi.advanceTimersByTimeAsync(2500);
+    };
+    localStorage.clear();
+    localStorage.setItem('clearnine-profile', JSON.stringify({ schemaVersion: 1, seenTutorial: true }));
+    phone.exits = 0;
+    phone.version = '0.0.1';
+    await start();
+    expect(phone.exits).toBe(0);
+    phone.version = '99.0.0';
+    await start();
+    expect(phone.exits).toBe(1);
+    await start();
+    expect(phone.exits).toBe(1);
   });
 });
 

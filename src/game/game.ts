@@ -63,10 +63,7 @@ export type PlaceResult =
       /** Daily goal flipped from open to met on this placement. */
       goalJustMet: boolean;
     }
-  | {
-      ok: false;
-      reason: 'invalid' | 'empty-slot';
-    };
+  | { ok: false };
 
 export type UndoFrame = {
   board: Board;
@@ -397,7 +394,7 @@ export class Game {
       this.board = puzzle ? boardFromRows(puzzle.board) : createEmptyBoard();
       this.tray = puzzle ? this.dealPuzzleTray() : [null, null, null];
       if (!anyTrayPieceFits(this.board, this.tray)) this.gameOver = true;
-      this.writePersist();
+      this.persist();
       return;
     }
 
@@ -421,7 +418,7 @@ export class Game {
     }
 
     this.tray = this.deal();
-    this.writePersist();
+    this.persist();
   }
 
   /** Restore unfinished save for current mode + expert flag, or start new. */
@@ -440,7 +437,8 @@ export class Game {
     return false;
   }
 
-  private applySave(saved: GameSave): void {
+  /** Take over a saved run. Storage is not touched. */
+  applySave(saved: GameSave): void {
     this.mode = saved.mode;
     this.puzzleWon = false;
     this.board = saved.board;
@@ -451,7 +449,7 @@ export class Game {
     this.gameOver = saved.gameOver;
     const restoredUndo = Array.isArray(saved.undoStack) ? saved.undoStack : [];
     this.undoStack = restoredUndo;
-    // Frames are not stored (see writePersist), so Undo stays disabled until the
+    // Frames are not stored (see persist), so Undo stays disabled until the
     // first move after Continue pushes a frame. The budget itself is kept so
     // moves made after resuming can still be undone.
     const budget = typeof saved.undosLeft === 'number' ? saved.undosLeft : 0;
@@ -487,109 +485,46 @@ export class Game {
   }
 
   tryPlace(trayIndex: number, row: number, col: number): PlaceResult {
-    if (this.gameOver || this.puzzleWon) return { ok: false, reason: 'invalid' };
-    const piece = this.tray[trayIndex];
-    if (!piece) return { ok: false, reason: 'empty-slot' };
-    if (!canPlace(this.board, piece, row, col)) {
-      return { ok: false, reason: 'invalid' };
-    }
-
-    this.pushUndo('place');
-
-    const color = colorForPiece(piece);
-    placePiece(this.board, piece, row, col, color);
-    this.tray[trayIndex] = null;
-
-    const clears = findClears(this.board);
-    if (clears.clearCount > 0) applyClears(this.board, clears);
-    const breakdown = scorePlacement(
-      piece,
-      clears,
-      this.streak,
-      clears.clearCount > 0 && !boardHasBlocks(this.board),
-    );
-    this.streak = breakdown.streak;
-    this.score += breakdown.total;
-    this.clearsThisGame += clears.clearCount;
-    this.tagLastUndoPlacement(clears.clearCount, clears.cells.length, breakdown);
-    const goalJustMet = this.applyDailyProgress(clears, breakdown);
-    this.tallyPuzzle(clears);
-
-    let dealt = false;
-    if (!this.puzzleWon && this.tray.every((s) => s === null)) {
-      this.tray = this.deal();
-      dealt = true;
-    }
-
-    if (!this.puzzleWon && !anyTrayPieceFits(this.board, this.tray)) {
-      if (!this.hold || !pieceFitsHold(this.board, this.hold)) {
-        this.gameOver = true;
-      }
-    }
-
-    this.persist();
-
-    return {
-      ok: true,
-      score: breakdown,
-      clears,
-      color,
-      gameOver: this.gameOver,
-      dealt,
-      goalJustMet,
-    };
+    return this.place(this.tray[trayIndex], row, col, () => (this.tray[trayIndex] = null));
   }
 
   /** Place the held piece onto the board. */
   tryPlaceHold(row: number, col: number): PlaceResult {
-    if (this.gameOver || this.puzzleWon || !this.hold) return { ok: false, reason: 'empty-slot' };
-    if (!canPlace(this.board, this.hold, row, col)) {
-      return { ok: false, reason: 'invalid' };
-    }
+    return this.place(this.hold, row, col, () => (this.hold = null));
+  }
+
+  /** One move. `take` removes the piece from where it was, once the move is known to be legal. */
+  private place(
+    piece: TraySlot | undefined,
+    row: number,
+    col: number,
+    take: () => void,
+  ): PlaceResult {
+    if (this.gameOver || this.puzzleWon || !piece) return { ok: false };
+    if (!canPlace(this.board, piece, row, col)) return { ok: false };
 
     this.pushUndo('place');
-    const piece = this.hold;
-    this.hold = null;
+    take();
     const color = colorForPiece(piece);
     placePiece(this.board, piece, row, col, color);
 
     const clears = findClears(this.board);
     if (clears.clearCount > 0) applyClears(this.board, clears);
-    const breakdown = scorePlacement(
+    const score = scorePlacement(
       piece,
       clears,
       this.streak,
-      clears.clearCount > 0 && !boardHasBlocks(this.board),
+      clears.clearCount > 0 && this.boardIsClear(),
     );
-    this.streak = breakdown.streak;
-    this.score += breakdown.total;
+    this.streak = score.streak;
+    this.score += score.total;
     this.clearsThisGame += clears.clearCount;
-    this.tagLastUndoPlacement(clears.clearCount, clears.cells.length, breakdown);
-    const goalJustMet = this.applyDailyProgress(clears, breakdown);
+    this.tagLastUndoPlacement(clears.clearCount, clears.cells.length, score);
+    const goalJustMet = this.applyDailyProgress(clears, score);
     this.tallyPuzzle(clears);
+    const dealt = this.finishMove();
 
-    let dealt = false;
-    if (!this.puzzleWon && this.tray.every((s) => s === null)) {
-      this.tray = this.deal();
-      dealt = true;
-    }
-
-    if (!this.puzzleWon && !anyTrayPieceFits(this.board, this.tray)) {
-      if (!this.hold || !pieceFitsHold(this.board, this.hold)) {
-        this.gameOver = true;
-      }
-    }
-
-    this.persist();
-    return {
-      ok: true,
-      score: breakdown,
-      clears,
-      color,
-      gameOver: this.gameOver,
-      dealt,
-      goalJustMet,
-    };
+    return { ok: true, score, clears, color, gameOver: this.gameOver, dealt, goalJustMet };
   }
 
   /**
@@ -605,21 +540,20 @@ export class Game {
     this.pushUndo('swap');
     this.tray[trayIndex] = this.hold;
     this.hold = trayPiece;
+    return { ok: true, dealt: this.finishMove() };
+  }
 
-    let dealt = false;
-    if (!this.puzzleWon && this.tray.every((s) => s === null)) {
-      this.tray = this.deal();
-      dealt = true;
-    }
-
-    if (!this.puzzleWon && !anyTrayPieceFits(this.board, this.tray)) {
-      if (!this.hold || !pieceFitsHold(this.board, this.hold)) {
-        this.gameOver = true;
-      }
-    }
-
+  /** Deal if the tray is used up, end the run if nothing fits, and save. Returns true if it dealt. */
+  private finishMove(): boolean {
+    const dealt = !this.puzzleWon && this.tray.every((s) => s === null);
+    if (dealt) this.tray = this.deal();
+    if (this.nothingFits()) this.gameOver = true;
     this.persist();
-    return { ok: true, dealt };
+    return dealt;
+  }
+
+  private nothingFits(): boolean {
+    return !this.puzzleWon && !anyTrayPieceFits(this.board, [...this.tray, this.hold]);
   }
 
   canUndo(): boolean {
@@ -656,12 +590,7 @@ export class Game {
       this.puzzleWon = frame.puzzleWon === true;
     }
     this.undosLeft -= 1;
-    this.gameOver = false;
-    if (!this.puzzleWon && !anyTrayPieceFits(this.board, this.tray)) {
-      if (!this.hold || !pieceFitsHold(this.board, this.hold)) {
-        this.gameOver = true;
-      }
-    }
+    this.gameOver = this.nothingFits();
     if (cancellingFinish && !this.gameOver) {
       // The ending move was staged for credit. Undoing it means the run is still going.
       discardPendingFinalize(this.mode, this.expert);
@@ -750,11 +679,6 @@ export class Game {
     }
   }
 
-  /** Load a save into a throwaway Game without touching storage. */
-  restoreForSummary(saved: GameSave): void {
-    this.applySave(saved);
-  }
-
   /** This run as a finished-game record. Used at game over and when a run is closed early. */
   runSummary(): SavedRun {
     return {
@@ -774,27 +698,12 @@ export class Game {
     return this.mode !== 'puzzle' && !this.gameOver && this.score > 0;
   }
 
-  canPlaceAt(trayIndex: number, row: number, col: number): boolean {
-    const piece = this.tray[trayIndex];
-    if (!piece) return false;
-    return canPlace(this.board, piece, row, col);
-  }
-
-  canPlaceHoldAt(row: number, col: number): boolean {
-    if (!this.hold) return false;
-    return canPlace(this.board, this.hold, row, col);
-  }
-
   clearPersist(): void {
-    clearSave(this.mode, this.expert);
+    clearSavedRun(this.mode, this.expert);
   }
 
-  /** Flush in-memory progress (Menu / Back). Safe if nothing has started. */
+  /** Save the run, or clear its save once it has ended. Safe if nothing has started. */
   persist(): void {
-    this.writePersist();
-  }
-
-  private writePersist(): void {
     // A won puzzle is finished, but it is not a ranked game-over. Clear the
     // resume slot and do not stage a best-score finalize.
     if (this.gameOver || (this.mode === 'puzzle' && this.puzzleWon)) {
@@ -804,19 +713,8 @@ export class Game {
       // Clear the continue-save first so a crash cannot leave a resumable board
       // for a run that was already staged as finished.
       // Puzzle wins and fails are not ranked runs, so they are not staged.
-      clearSave(this.mode, this.expert);
-      if (this.mode !== 'puzzle') {
-        stagePendingFinalize({
-          mode: this.mode,
-          expert: this.expert,
-          score: this.score,
-          cleared: this.clearsThisGame,
-          date: this.dailyDate,
-          week: this.mode === 'weekly' ? this.weekId : undefined,
-          practice: this.practiceRun(),
-          dailyGoalMet: this.mode === 'daily' && this.dailyGoalMet,
-        });
-      }
+      clearSavedRun(this.mode, this.expert);
+      if (this.mode !== 'puzzle') stagePendingFinalize(this.runSummary());
       return;
     }
     const save: GameSave = {
@@ -852,17 +750,8 @@ export class Game {
       save.puzzleLines = this.puzzleLines;
       save.puzzleRegions = this.puzzleRegions;
     }
-    writeSave(this.mode, save);
+    writeLocal(saveKey(this.mode, this.expert), JSON.stringify(save));
   }
-}
-
-function pieceFitsHold(board: Board, piece: PieceDef): boolean {
-  return anyTrayPieceFits(board, [piece]);
-}
-
-function writeSave(mode: GameMode, save: GameSave): void {
-  const expert = save.expert ?? false;
-  writeLocal(saveKey(mode, expert), JSON.stringify(save));
 }
 
 function loadSave(
@@ -928,7 +817,8 @@ function saveShapeOk(saved: GameSave): boolean {
   return true;
 }
 
-function clearSave(mode: GameMode, expert = false): void {
+/** Drop the saved run for this mode. Call before crediting it so it cannot be credited twice. */
+export function clearSavedRun(mode: GameMode, expert: boolean): void {
   try {
     localStorage.removeItem(saveKey(mode, expert));
   } catch {
@@ -992,13 +882,9 @@ function continueLanes(preferExpert: boolean): Array<{ mode: GameMode; expert: b
 
 /** Unfinished game. Prefers the current Expert on/off lane, then the other. */
 export function findContinueGame(preferExpert = false): ContinueGame | null {
-  const day = todayKey();
-  const week = weekKey();
   for (const lane of continueLanes(preferExpert)) {
-    const saved = loadSave(lane.mode, day, week, lane.expert);
-    if (saveIsContinuable(saved)) {
-      return { mode: lane.mode, score: saved.score, expert: lane.expert };
-    }
+    const found = findContinueFor(lane.mode, lane.expert);
+    if (found) return found;
   }
   return null;
 }
@@ -1019,11 +905,6 @@ export function puzzleResumeId(): string | null {
   return saved.puzzleId;
 }
 
-/** Drop the saved run for this mode. Call before crediting it so it cannot be credited twice. */
-export function clearSavedRun(mode: GameMode, expert: boolean): void {
-  clearSave(mode, expert);
-}
-
 /** What an unfinished saved run is worth if it is closed out now. */
 export type SavedRun = {
   mode: GameMode;
@@ -1038,7 +919,7 @@ export type SavedRun = {
 
 function summarize(saved: GameSave): SavedRun {
   const probe = new Game();
-  probe.restoreForSummary(saved);
+  probe.applySave(saved);
   return probe.runSummary();
 }
 
